@@ -466,12 +466,18 @@ export type OperationAuditKind =
   | "push_check"
   | "push_publication"
   | "push_batch"
-  | "version_action";
+  | "version_action"
+  | "pull";
 /**
  * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "OperationAuditRecord".
  */
 export type OperationAuditRecord =
+  | {
+      kind: "pull";
+      value: PullOperation;
+      [k: string]: unknown;
+    }
   | {
       kind: "version_action";
       value: VersionInvocation;
@@ -522,6 +528,12 @@ export type OperationAuditRecord =
       value: PushBatch;
       [k: string]: unknown;
     };
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "PullPhase".
+ */
+export type PullPhase =
+  "running" | "complete" | "not_applied" | "needs_attention";
 /**
  * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "Phase".
@@ -790,7 +802,8 @@ export type ReviewedOperation =
   | "observe_branch"
   | "download_branch"
   | "import_branch"
-  | "set_upstream";
+  | "set_upstream"
+  | "pull";
 /**
  * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "OverviewDensity".
@@ -1537,6 +1550,32 @@ export interface OperationAuditEntry {
   operation_kind: OperationAuditKind;
   record: OperationAuditRecord;
   result: OperationAuditResult;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "PullOperation".
+ */
+export interface PullOperation {
+  phase: PullPhase;
+  plan: PullPlan;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "PullPlan".
+ */
+export interface PullPlan {
+  branch: string;
+  config_digest: string;
+  created_at_ms: number;
+  id: string;
+  metadata: Metadata;
+  old: string;
+  target: string;
+  tracking_ref: string;
+  workspace: string;
+  worktree: string;
   [k: string]: unknown;
 }
 /**

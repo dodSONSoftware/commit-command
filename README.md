@@ -1,6 +1,6 @@
 # Commit Command
 
-**Release:** Aluminum Ferret — version 0.2.6.
+**Release:** Tin Ferret — version 0.3.0.
 
 Commit Command (formerly GitFleet) is a macOS multi-repository Git workspace
 manager under development. It provides persistent workspaces, repository discovery

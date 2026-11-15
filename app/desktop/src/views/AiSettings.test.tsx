@@ -32,12 +32,13 @@ function fixture(
   );
   return { user: userEvent.setup(), onUiScaleChange };
 }
-it("has only Appearance and AI, with keyboard navigation", async () => {
+it("lists the settings sections, with keyboard navigation", async () => {
   const { user } = fixture();
   await user.click(screen.getByRole("button", { name: "Settings…" }));
   expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
     "Appearance",
     "AI",
+    "Workspaces",
   ]);
   await user.click(screen.getByRole("tab", { name: "AI" }));
   expect(screen.getByRole("heading", { name: "AI" })).toBeInTheDocument();
@@ -73,4 +74,51 @@ it("keeps errors in a top-level banner outside the scrolling settings content", 
   expect(banner.previousElementSibling?.tagName).toBe("HEADER");
   await user.click(screen.getByRole("tab", { name: "AI" }));
   expect(screen.getByRole("alert")).toBe(banner);
+});
+
+it("removes selected workspace definitions and can clear the rest directly", async () => {
+  const user = userEvent.setup();
+  const request = vi.fn(async (input: { kind: string }) => {
+    if (input.kind === "workspaces")
+      return {
+        kind: "workspaces",
+        value: {
+          workspaces: ["alpha", "beta", "gamma"].map((id) => ({
+            id,
+            name: id,
+            display_root: { encoding: "utf8", value: "/" + id },
+          })),
+        },
+      };
+    if (input.kind === "remove") return { kind: "done" };
+    throw new Error("Unavailable");
+  });
+  const changed = vi.fn().mockResolvedValue(undefined);
+  render(
+    <AiSettings
+      standalone
+      bridge={{ request } as unknown as Bridge}
+      disabled={false}
+      workspace="alpha"
+      onWorkspacesChanged={changed}
+    />,
+  );
+  await user.click(screen.getByRole("tab", { name: "Workspaces" }));
+  await user.click(await screen.findByLabelText("Select all"));
+  await user.click(screen.getByLabelText(/beta/));
+  await user.click(screen.getByRole("button", { name: "Remove selected" }));
+  expect(screen.queryByLabelText(/alpha/)).toBeNull();
+  expect(screen.queryByLabelText(/gamma/)).toBeNull();
+  expect(screen.getByLabelText(/beta/)).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Clear all" }));
+  expect(await screen.findByText("No saved workspaces.")).toBeInTheDocument();
+  expect(
+    request.mock.calls.filter(([r]) => r.kind === "remove").map(([r]) => r),
+  ).toEqual(
+    ["alpha", "gamma", "beta"].map((workspace) => ({
+      kind: "remove",
+      workspace,
+    })),
+  );
+  expect(changed).toHaveBeenCalledTimes(2);
 });

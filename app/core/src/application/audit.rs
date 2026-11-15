@@ -20,6 +20,7 @@ pub enum OperationAuditKind {
     PushPublication,
     PushBatch,
     VersionAction,
+    Pull,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +45,7 @@ pub struct OperationAuditQuery {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum OperationAuditRecord {
+    Pull(Box<crate::writes::pull::PullOperation>),
     VersionAction(Box<crate::actions::version::VersionInvocation>),
     Local(AuditEntry),
     Batch(BatchView),
@@ -97,6 +99,11 @@ WITH sources AS (
          json_extract(value,'$.value.plan.worktree')
     FROM state WHERE key LIKE 'fetch-import:%' AND json_extract(value,'$.value.plan.workspace')=?1
   UNION ALL
+  SELECT 'pull', substr(key,6), json_extract(value,'$.plan.created_at_ms'),
+         'pull', json_extract(value,'$.phase'), value,
+         json_extract(value,'$.plan.worktree')
+    FROM state WHERE key LIKE 'pull:%' AND json_extract(value,'$.plan.workspace')=?1
+  UNION ALL
   SELECT 'upstream', substr(key,10), json_extract(value,'$.value.plan.created_at_ms'),
          'upstream_setup', json_extract(value,'$.value.phase'), value,
          json_extract(value,'$.value.plan.worktree')
@@ -136,6 +143,8 @@ WITH sources AS (
     WHEN source='push_publication' AND phase IN ('checking','preparing') THEN 'interrupted'
     WHEN source='push_publication' AND phase='proposed' AND id IS NOT ?15 THEN 'interrupted'
     WHEN source='push_publication' AND phase='reconciled' AND json_extract(payload,'$.value.remote_state')='approved_source_present' THEN 'complete'
+    WHEN source='pull' AND phase='running' THEN 'interrupted'
+    WHEN source='pull' AND phase='not_applied' THEN 'blocked'
     WHEN phase='complete' THEN 'complete'
     WHEN phase='blocked' THEN 'blocked'
     WHEN phase IN ('cancelled','cancelled_before_publication','aborted') THEN 'cancelled'
@@ -413,6 +422,17 @@ impl Application {
                         item.phase = crate::remote::push_check::PushCheckPhase::Interrupted;
                     }
                     OperationAuditRecord::PushCheck(Box::new(item))
+                }
+                "pull" => {
+                    let operation: crate::writes::pull::PullOperation =
+                        serde_json::from_str(&payload)?;
+                    if operation.plan.id != id
+                        || operation.plan.workspace.0 != workspace
+                        || operation.plan.created_at_ms != created
+                    {
+                        return Err(invalid("Inconsistent Pull audit record"));
+                    }
+                    OperationAuditRecord::Pull(Box::new(operation))
                 }
                 "upstream" => {
                     let mut item = self.writes.upstream_audit_detail(&payload)?;

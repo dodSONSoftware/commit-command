@@ -2103,7 +2103,8 @@ fn unified_audit_filters_real_local_batch_and_remote_records_without_mutation_or
                 assert_eq!(view.outcomes.len(), 1);
                 assert_eq!(view.record.phase, BatchPhase::Cancelled);
             }
-            OperationAuditRecord::VersionAction(_)
+            OperationAuditRecord::Pull(_)
+            | OperationAuditRecord::VersionAction(_)
             | OperationAuditRecord::PushBatch(_)
             | OperationAuditRecord::PushPublication(_)
             | OperationAuditRecord::PushCheck(_)
@@ -4823,4 +4824,238 @@ fn connection_before_first_model_and_saved_fill_model_survive_reopen() {
         review.content.contains("fixture-model") && review.content.contains("F21 selected change")
     );
     app.cancel_review(&review.id).unwrap();
+}
+
+fn pull_fixture() -> (Fixture, Application, String, String, String, String) {
+    let (f, app, ws, wt) = setup();
+    let old = String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+        .unwrap()
+        .trim()
+        .to_owned();
+    f.git(&["checkout", "-q", "-b", "incoming"]);
+    fs::write(f.repo.join("incoming.txt"), "Downloaded upstream content\n").unwrap();
+    f.git(&["add", "incoming.txt"]);
+    f.git(&["commit", "-qm", "Incoming change"]);
+    let target = String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+        .unwrap()
+        .trim()
+        .to_owned();
+    f.git(&["checkout", "-q", "main"]);
+    f.git(&[
+        "remote",
+        "add",
+        "origin",
+        "ssh://git@localhost:2222/test/repo.git",
+    ]);
+    f.git(&["update-ref", "refs/remotes/origin/main", &target]);
+    f.git(&["branch", "--set-upstream-to=origin/main", "main"]);
+    (f, app, ws, wt, old, target)
+}
+fn review_pull(app: &mut Application, workspace: &str, worktree: &str) -> ReviewDisplay {
+    let Data::Review(review) = app
+        .request(
+            app.epoch(),
+            Request::ReviewPull {
+                workspace: workspace.into(),
+                worktree: worktree.into(),
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    review
+}
+#[test]
+fn pull_fast_forwards_clean_worktree_and_records_result() {
+    let (f, mut app, ws, wt, _, target) = pull_fixture();
+    let review = review_pull(&mut app, &ws, &wt);
+    assert_eq!(review.operation, Some(ReviewedOperation::Pull));
+    app.request(
+        app.epoch(),
+        Request::ExecuteReviewedOperation {
+            id: review.id,
+            operation: ReviewedOperation::Pull,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim(),
+        target
+    );
+    assert_eq!(
+        fs::read_to_string(f.repo.join("incoming.txt")).unwrap(),
+        "Downloaded upstream content\n"
+    );
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    let Data::OperationAudit(page) = app
+        .request(
+            app.epoch(),
+            Request::OperationAudit {
+                workspace: ws,
+                query: OperationAuditQuery {
+                    offset: 0,
+                    worktree: None,
+                    operation_kind: Some(OperationAuditKind::Pull),
+                    result: None,
+                    since_ms: None,
+                    until_ms: None,
+                },
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].result, OperationAuditResult::Complete);
+}
+#[test]
+fn pull_refuses_dirty_diverged_and_changed_upstream_without_writing() {
+    let (f, mut app, ws, wt, old, _) = pull_fixture();
+    fs::write(f.repo.join("untracked.txt"), "keep").unwrap();
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::ReviewPull {
+                workspace: ws.clone(),
+                worktree: wt.clone()
+            }
+        )
+        .is_err());
+    fs::remove_file(f.repo.join("untracked.txt")).unwrap();
+    let review = review_pull(&mut app, &ws, &wt);
+    f.git(&["update-ref", "refs/remotes/origin/main", &old]);
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::ExecuteReviewedOperation {
+                id: review.id,
+                operation: ReviewedOperation::Pull
+            }
+        )
+        .is_err());
+    assert!(!f.repo.join("incoming.txt").exists());
+    f.git(&["checkout", "-q", "incoming"]);
+    fs::write(f.repo.join("incoming.txt"), "second").unwrap();
+    f.git(&["commit", "-am", "second incoming"]);
+    let target = String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+        .unwrap()
+        .trim()
+        .to_owned();
+    f.git(&["checkout", "-q", "main"]);
+    f.git(&["update-ref", "refs/remotes/origin/main", &target]);
+    fs::write(f.repo.join("local.txt"), "local").unwrap();
+    f.git(&["add", "local.txt"]);
+    f.git(&["commit", "-qm", "local branch diverges"]);
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::ReviewPull {
+                workspace: ws,
+                worktree: wt
+            }
+        )
+        .is_err());
+}
+#[test]
+fn pull_cancelled_review_never_updates_or_replays_on_restart() {
+    let (f, mut app, ws, wt, old, _) = pull_fixture();
+    let review = review_pull(&mut app, &ws, &wt);
+    app.request(
+        app.epoch(),
+        Request::CancelReviewedOperation {
+            id: review.id.clone(),
+            operation: ReviewedOperation::Pull,
+        },
+    )
+    .unwrap();
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::ExecuteReviewedOperation {
+                id: review.id,
+                operation: ReviewedOperation::Pull
+            }
+        )
+        .is_err());
+    drop(app);
+    let _reopened = Application::open(&f.root.join("state"), fixture_options(&f)).unwrap();
+    assert_eq!(
+        String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim(),
+        old
+    );
+}
+
+#[test]
+fn pull_restart_reconciles_without_replay_and_preserves_unresolved_changes() {
+    use gitfleet_core::writes::pull::{PullOperation, PullPhase, PullPlan};
+    for published in [false, true] {
+        let (f, mut app, ws, wt, old, target) = pull_fixture();
+        let review = review_pull(&mut app, &ws, &wt);
+        let plan: PullPlan = serde_json::from_str(&review.content).unwrap();
+        drop(app);
+        let db = rusqlite::Connection::open(f.root.join("state/state.db")).unwrap();
+        db.execute(
+            "INSERT INTO state(key,value) VALUES(?1,?2)",
+            rusqlite::params![
+                format!("pull:{}", plan.id),
+                serde_json::to_string(&PullOperation {
+                    plan: plan.clone(),
+                    phase: PullPhase::Running
+                })
+                .unwrap()
+            ],
+        )
+        .unwrap();
+        drop(db);
+        if published {
+            f.git(&["merge", "--ff-only", "--no-edit", &target]);
+        }
+        let mut app = Application::open(&f.root.join("state"), fixture_options(&f)).unwrap();
+        assert_eq!(
+            String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+                .unwrap()
+                .trim(),
+            if published { &target } else { &old }
+        );
+        // A partial checkout or an external edit keeps the journal unresolved.
+        fs::write(f.repo.join("unexpected.txt"), "preserve after interruption").unwrap();
+        assert!(app
+            .request(
+                app.epoch(),
+                Request::ReviewPull {
+                    workspace: ws.clone(),
+                    worktree: wt.clone()
+                }
+            )
+            .is_err());
+        assert_eq!(
+            fs::read_to_string(f.repo.join("unexpected.txt")).unwrap(),
+            "preserve after interruption"
+        );
+        fs::remove_file(f.repo.join("unexpected.txt")).unwrap();
+        let _fresh = review_pull(&mut app, &ws, &wt);
+        let db = rusqlite::Connection::open(f.root.join("state/state.db")).unwrap();
+        let phase: String = db
+            .query_row(
+                "SELECT json_extract(value,'$.phase') FROM state WHERE key=?1",
+                [format!("pull:{}", plan.id)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(phase, if published { "complete" } else { "not_applied" });
+        assert_eq!(
+            String::from_utf8(f.git(&["rev-parse", "HEAD"]))
+                .unwrap()
+                .trim(),
+            if published { &target } else { &old }
+        );
+    }
 }

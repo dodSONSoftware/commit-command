@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Bridge } from "../services/bridge";
 import { RemoteInspector } from "./RemoteInspector";
 afterEach(cleanup);
-it("only inspects scoped local configuration on demand and renders destinations as inert text", async () => {
+it("automatically inspects scoped local configuration and renders destinations as inert text", async () => {
   const request = vi.fn<Bridge["request"]>().mockResolvedValue({
     kind: "remotes",
     value: {
@@ -57,11 +57,6 @@ it("only inspects scoped local configuration on demand and renders destinations 
       busy={false}
       act={async (action) => action()}
     />,
-  );
-  expect(request).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Remotes and upstream"));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Inspect remote destinations" }),
   );
   await screen.findByText("https://example.invalid/<img src=x>");
   expect(request).toHaveBeenCalledExactlyOnceWith({
@@ -137,15 +132,13 @@ it("requires an explicit remote and full branch before preparing a native networ
       act={async (action) => action()}
     />,
   );
-  fireEvent.click(screen.getByText("Remotes and upstream"));
+  expect(
+    screen.queryByRole("button", { name: "Review remote observation" }),
+  ).toBeNull();
+  fireEvent.click(await screen.findByText("Check a remote branch"));
   const prepare = screen.getByRole("button", {
     name: "Review remote observation",
   });
-  expect(prepare).toBeDisabled();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Inspect remote destinations" }),
-  );
-  await screen.findByText(/Suggested push remote:/);
   fireEvent.change(screen.getByLabelText("Remote to observe"), {
     target: { value: "origin" },
   });
@@ -203,6 +196,22 @@ it("prepares a branch download only from a completed observation with an OID and
   };
   const oid = { format: "sha1" as const, hex: "a".repeat(40) };
   const request = vi.fn<Bridge["request"]>().mockImplementation(async (r) => {
+    if (r.kind === "remotes")
+      return {
+        kind: "remotes",
+        value: {
+          branch: "refs/heads/main",
+          config_digest: "d",
+          generation: "g",
+          credential_helper_configured: false,
+          ssh_command_configured: false,
+          proxy_configured: false,
+          tls_verification_disabled: false,
+          issues: [],
+          remotes: [],
+          observed_at_ms: 0,
+        },
+      };
     if (r.kind === "remote_observations")
       return {
         kind: "remote_observations",
@@ -314,7 +323,6 @@ it("prepares a branch download only from a completed observation with an OID and
     act: async (action: () => Promise<void>) => action(),
   };
   const { rerender } = render(<RemoteInspector {...props} enabled />);
-  fireEvent.click(screen.getByText("Remotes and upstream"));
   fireEvent.click(
     screen.getByRole("button", { name: "Refresh observation results" }),
   );
@@ -392,6 +400,7 @@ it("prepares a branch download only from a completed observation with an OID and
   expect(
     request.mock.calls.every(([r]) =>
       [
+        "remotes",
         "remote_observations",
         "review_fetch_capture",
         "execute_reviewed_operation",
@@ -402,4 +411,67 @@ it("prepares a branch download only from a completed observation with an OID and
       ].includes(r.kind),
     ),
   ).toBe(true);
+});
+
+it("reviews a fetched upstream before executing Pull and shows its result", async () => {
+  const request = vi.fn<Bridge["request"]>(async (r) => {
+    if (r.kind === "remotes")
+      return {
+        kind: "remotes",
+        value: {
+          branch: "refs/heads/main",
+          upstream_remote: "origin",
+          upstream_ref: "refs/heads/main",
+          config_digest: "d",
+          generation: "g",
+          observed_at_ms: 0,
+          remotes: [],
+          issues: [],
+          credential_helper_configured: false,
+          ssh_command_configured: false,
+          proxy_configured: false,
+          tls_verification_disabled: false,
+        },
+      };
+    if (r.kind === "review_pull")
+      return {
+        kind: "review",
+        value: {
+          id: "pull-review",
+          epoch: 1,
+          title: "Review Pull",
+          summary: "main to origin/main",
+          content: "Frozen commits",
+          operation: "pull",
+          expires_at_ms: Date.now() + 60000,
+        },
+      };
+    return { kind: "executed", value: { result: { phase: "complete" } } };
+  });
+  render(
+    <RemoteInspector
+      bridge={{ request } as unknown as Bridge}
+      workspace="ws"
+      worktree="repo"
+      busy={false}
+      enabled
+      act={async (action) => action()}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Pull fetched changes" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Review Pull" }),
+  ).toBeInTheDocument();
+  expect(request).not.toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "execute_reviewed_operation" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Pull reviewed commit" }));
+  expect(await screen.findByText("Pull result: complete")).toBeInTheDocument();
+  expect(request).toHaveBeenCalledWith({
+    kind: "execute_reviewed_operation",
+    operation: "pull",
+    id: "pull-review",
+  });
 });

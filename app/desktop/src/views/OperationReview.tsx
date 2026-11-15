@@ -7,6 +7,7 @@ import type {
 } from "../services/response.generated";
 
 const labels: Record<ReviewedOperation, string> = {
+  pull: "Pull reviewed commit",
   bulk_commit: "Commit reviewed changes",
   push: "Push reviewed commit",
   pre_push_check: "Run pre-push check",
@@ -16,6 +17,7 @@ const labels: Record<ReviewedOperation, string> = {
   set_upstream: "Set upstream",
 };
 const operations = {
+  review_pull: "pull",
   review_batch: "bulk_commit",
   review_push_publication: "push",
   review_push_batch_item: "push",
@@ -100,7 +102,7 @@ export function useOperationReview(bridge: Bridge, scope: string) {
       "executed",
     ).result;
     if (
-      operation === "push" &&
+      (operation === "push" || operation === "pull") &&
       !active.signal.aborted &&
       outcome &&
       typeof outcome === "object" &&
@@ -115,7 +117,7 @@ export function useOperationReview(bridge: Bridge, scope: string) {
           : "";
       setPushResult({
         scope,
-        message: `Push result: ${String(outcome.phase).replaceAll("_", " ")}${issue ? ". " + issue : ""}`,
+        message: `${operation === "pull" ? "Pull" : "Push"} result: ${String(outcome.phase).replaceAll("_", " ")}${issue ? ". " + issue : ""}`,
       });
     }
   }

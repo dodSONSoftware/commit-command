@@ -15,6 +15,7 @@ import { FetchImportRecords } from "./FetchImportHistory";
 import { FetchCaptureRecords } from "./FetchCaptureHistory";
 
 const kinds = [
+  "pull",
   "stage",
   "unstage",
   "commit",
@@ -319,6 +320,18 @@ export function OperationHistory({
                 {item.record.value.issue && (
                   <p role="alert">{item.record.value.issue}</p>
                 )}
+              </article>
+            )}
+            {item.record.kind === "pull" && (
+              <article aria-label="Pull record">
+                <h3>Pull · {item.record.value.phase.replaceAll("_", " ")}</h3>
+                <p>
+                  {item.record.value.plan.branch} ←{" "}
+                  {item.record.value.plan.tracking_ref}
+                </p>
+                <p>
+                  {item.record.value.plan.old} → {item.record.value.plan.target}
+                </p>
               </article>
             )}
             {item.record.kind === "upstream_setup" && (

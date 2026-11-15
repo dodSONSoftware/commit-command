@@ -1,6 +1,14 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Bridge } from "../services/bridge";
+import { WorkspaceSettings } from "./WorkspaceSettings";
 import { SingleAiSetup } from "./SingleAiSetup";
+
+const sections = {
+  appearance: "Appearance",
+  ai: "AI",
+  workspaces: "Workspaces",
+} as const;
+const sectionIds = ["appearance", "ai", "workspaces"] as const;
 
 export function AiSettings({
   bridge,
@@ -11,6 +19,7 @@ export function AiSettings({
   onThemeChange,
   standalone = false,
   onRequestClose,
+  onWorkspacesChanged,
   onFlushReady,
 }: {
   bridge: Bridge;
@@ -22,12 +31,16 @@ export function AiSettings({
   theme?: string;
   onThemeChange?: (theme: string) => void;
   standalone?: boolean;
+  onWorkspacesChanged?: () => Promise<void>;
   onRequestClose?: () => void;
   onFlushReady?: (flush: () => Promise<boolean>) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const workspaceChange = useRef<Promise<void> | null>(null);
+  const [changingWorkspaces, setChangingWorkspaces] = useState(false);
   const flushAi = useRef<() => Promise<boolean>>(async () => true);
   async function closeSettings() {
+    await workspaceChange.current;
     if (!(await flushAi.current())) {
       setTab("ai");
       return;
@@ -67,7 +80,7 @@ export function AiSettings({
       scaleRunning.current = false;
     }
   }
-  const [tab, setTab] = useState<"appearance" | "ai">("appearance");
+  const [tab, setTab] = useState<keyof typeof sections>("appearance");
   const [open, setOpen] = useState(standalone);
   const [error, setError] = useState("");
   const [aiError, setAiError] = useState("");
@@ -86,8 +99,16 @@ export function AiSettings({
     )
       return;
     event.preventDefault();
-    const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
-    setTab(next ? "ai" : "appearance");
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? sectionIds.length - 1
+          : (index +
+              (["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : -1) +
+              sectionIds.length) %
+            sectionIds.length;
+    setTab(sectionIds[next]);
     tabs.current[next]?.focus();
   }
   return (
@@ -121,9 +142,7 @@ export function AiSettings({
         <header>
           <div>
             <span className="settings-eyebrow">Settings</span>
-            <h2 id="ai-settings-title">
-              {tab === "appearance" ? "Appearance" : "AI"}
-            </h2>
+            <h2 id="ai-settings-title">{sections[tab]}</h2>
           </div>
           <button onClick={() => void closeSettings()}>Close settings</button>
         </header>
@@ -139,14 +158,10 @@ export function AiSettings({
             aria-label="Settings sections"
             aria-orientation="vertical"
           >
-            {(
-              [
-                ["appearance", "Appearance"],
-                ["ai", "AI"],
-              ] as const
-            ).map(([id, label], i) => (
+            {sectionIds.map((id, i) => (
               <button
                 key={id}
+                disabled={changingWorkspaces}
                 role="tab"
                 id={`settings-tab-${id}`}
                 aria-controls={`settings-panel-${id}`}
@@ -158,7 +173,7 @@ export function AiSettings({
                 onKeyDown={(e) => navigate(e, i)}
                 onClick={() => setTab(id)}
               >
-                {label}
+                {sections[id]}
               </button>
             ))}
           </div>
@@ -220,6 +235,27 @@ export function AiSettings({
             </div>
             <div
               role="tabpanel"
+              id="settings-panel-workspaces"
+              aria-labelledby="settings-tab-workspaces"
+              hidden={tab !== "workspaces"}
+            >
+              {open && tab === "workspaces" && (
+                <WorkspaceSettings
+                  trackChange={(change) => {
+                    workspaceChange.current = change;
+                    setChangingWorkspaces(true);
+                    void change.finally(() => {
+                      workspaceChange.current = null;
+                      setChangingWorkspaces(false);
+                    });
+                  }}
+                  bridge={bridge}
+                  onChanged={onWorkspacesChanged}
+                />
+              )}
+            </div>
+            <div
+              role="tabpanel"
               id="settings-panel-ai"
               aria-labelledby="settings-tab-ai"
               hidden={tab !== "ai"}
@@ -230,6 +266,7 @@ export function AiSettings({
                   onError={setAiError}
                   onFlushReady={(flush) => {
                     const complete = async () => {
+                      await workspaceChange.current;
                       const saved = await flush();
                       if (!saved) setTab("ai");
                       return saved;

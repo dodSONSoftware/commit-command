@@ -1,6 +1,6 @@
 # Commit Command — current implementation and acceptance record
 
-Updated November 14, 2026. Current disposition incorporates the dated reports and
+Updated November 15, 2026. Current disposition incorporates the dated reports and
 validated checkpoints below; the original reconciliation baseline was `db29ba6`. This is the single maintained record of **current implementation,
 acceptance gaps and next work**. The specification and decision register define
 requirements; the crosswalk routes requirement IDs to code/tests; dated reports
@@ -10,6 +10,37 @@ this record. Reconciliation does not accept new gates or change product scope.
 The [detailed completion handoff](implementation/README.md) supplies the executable
 remaining-work packages, decision worksheet, fixture/test procedures and complete
 requirement mapping. It does not accept gates or replace this live evidence ledger.
+
+### November 15 · Gitea testing and fast-forward Pull
+
+The user approved dedicated SSH authentication for the local Docker Gitea test
+instance and added clean fast-forward Pull to scope (D-049). The three test
+repositories use SSH on localhost port 2222. HTTP URLs remain unsupported by the
+controlled remote transport. The host key was obtained directly from the local
+container, and the dedicated identity is supplied through its own SSH agent.
+
+Authentication settings now reload after a saved profile or assignment. The
+Remotes tab offers Pull fetched changes using the existing review/execution
+boundary. It freezes the current branch, source and fetched upstream commits,
+repository identity and configuration. Execution requires a clean worktree and
+ordinary index, rejects divergence, runs with hooks disabled and preserves a
+durable running record before the checkout. Interrupted outcomes are inspected
+without replay. Ambiguous state blocks subsequent repository writes and workspace
+scope changes. Submodules and configured external content filters are excluded.
+
+Four focused Core regressions cover clean fast-forward and audit, dirty/diverged
+and stale-upstream refusal, cancelled review/restart, and simulated interrupted
+states before and after publication. All passed. Frontend tests passed (256),
+native tests passed outside the sandbox (33, two ignored), and Core library
+Clippy, frontend lint and bundled native build passed. The broader Core
+application suite passed 65 with one ignored and retained the pre-existing
+AI source-transfer false-versus-null expectation failure.
+
+Native Gitea push completed through the ordinary installed app and its exact
+source commit was verified on the server. Native download, tracking-reference import and Pull also completed through the
+installed app. Local HEAD and origin/main matched the Gitea commit, the new file
+was present and the worktree was clean. Operation results recorded all stages as
+complete. All three test remotes have the dedicated SSH profile assigned.
 
 ### November 14 · Finder-installed Git lookup
 

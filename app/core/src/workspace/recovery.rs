@@ -19,6 +19,7 @@ impl WorkspaceService {
             "0".into()
         };
         let sql = format!("SELECT {local} OR
+            EXISTS(SELECT 1 FROM state WHERE key LIKE 'pull:%' AND json_extract(value,'$.plan.workspace')=?2 AND json_extract(value,'$.phase') IN ('running','needs_attention')) OR
             EXISTS(SELECT 1 FROM state WHERE {FETCH} AND json_extract(value,'$.value.plan.workspace')=?2) OR
             EXISTS(SELECT 1 FROM state WHERE {UPSTREAM} AND json_extract(value,'$.value.plan.workspace')=?2) OR
             EXISTS(SELECT 1 FROM state WHERE {VERSION} AND json_extract(value,'$.value.plan.workspace')=?2) OR

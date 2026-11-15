@@ -248,7 +248,7 @@ pub(super) fn validate(s: &DesktopState) -> Result<()> {
         || !["system", "light", "dark"].contains(&s.theme.as_str())
         || !["table", "tree"].contains(&s.layout.as_str())
         || s.tabs.iter().any(|t| {
-            !["changes", "history"].contains(&t.view.as_str())
+            !["changes", "history", "remotes"].contains(&t.view.as_str())
                 || !t.scroll.is_finite()
                 || t.scroll < 0.
         })

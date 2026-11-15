@@ -64,6 +64,7 @@ This register separates **explicitly agreed product behavior** from **proposed i
 | D-046 | SSH host verification | Unknown or changed host keys stop execution with external verification/known_hosts update instructions; no in-app host-key approval or automatic trust update |
 | D-047 | Initial Git service priority | Prioritize a private Gitea server. HTTPS versus SSH and existing helper/agent are unknown; do not infer them or select credentials automatically. Local configuration inspection may inform a concrete proposal; live server access and user credentials retain their authorization boundaries |
 | D-048 | Optional AI, confirmed November 8, 2026 | All supported manual Git workflows work without an AI connection, model, credentials or service. AI setup is optional; unavailable AI cannot block manual commits or other non-AI operations. SemVer Actions support deterministic user-selected increments without AI. |
+| D-049 | Fast-forward Pull, confirmed November 15, 2026 | Add an explicitly reviewed offline fast-forward to the fetched upstream for a clean working tree and index. Download/import retain their existing reviews. Freeze and revalidate commits and configuration, reject diverged history, preserve unresolved outcomes without replay, and record operation history. Submodules and external content filters remain outside this initial implementation. This supersedes D-042 for this bounded Pull operation. |
 
 ## Proposed defaults / not explicitly finalized
 

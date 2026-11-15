@@ -1919,3 +1919,23 @@ footer button {
   justify-content: flex-end;
   gap: 0.6rem;
 }
+
+.workspace-list-settings {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+  min-width: 0;
+}
+.workspace-list-settings label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.workspace-list-settings input[type="checkbox"] {
+  width: auto;
+}
+
+.remote-inspector > .remote-options {
+  margin-block: 0.65rem;
+}

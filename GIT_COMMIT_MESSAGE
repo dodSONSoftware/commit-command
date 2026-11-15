@@ -1,12 +1,15 @@
-fix: keep application and release versions aligned
+feat: add workspace management and reviewed fast-forward pull
 
-[0.2.6] Aluminum Ferret
+[0.3.0] Tin Ferret
 
-- desktop: Align npm, native Cargo and Tauri application metadata with the resolved 0.2.6 release
-- lockfiles: Update the desktop package version without changing dependencies
-- About: Update both displayed-version assertions to 0.2.6
-- validation: Pass three About tests, the frontend production build and the locked native build
-- VERSION: Increment 0.2.5 to 0.2.6 using the PATCH workflow
-- README.md: Update Aluminum Ferret release information
+- settings: Add saved-workspace selection, removal, and clear-all controls with dropdown refresh
+- remotes: Add a dedicated tab with automatic configuration loading and simpler empty states
+- core: Add clean fast-forward Pull with frozen reviews, durable outcomes, recovery guards, and audit history
+- authentication: Refresh saved profiles and assignments after changes
+- tests: Cover workspace management, remote loading, Pull execution and refusal, and interrupted-state reconciliation
+- docs: Record bounded Pull scope and native Gitea validation, and extend the commit workflow with changelog maintenance
+- VERSION: Increment the root release version from 0.2.6 to 0.3.0
+- README.md: Update Tin Ferret release information
+- CHANGELOG.md: Add the dated 0.3.0 release entry
 
 developed by Randel Dodson and AI

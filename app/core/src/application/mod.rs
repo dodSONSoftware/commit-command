@@ -172,6 +172,10 @@ pub enum Request {
     },
     AuthenticationSettings {},
     AuthenticationChoices {},
+    ReviewPull {
+        workspace: String,
+        worktree: String,
+    },
     ReviewAuthentication {
         change: crate::authentication::Change,
     },
@@ -1394,6 +1398,16 @@ impl Application {
             }
             Request::AuthenticationSettings {} => {
                 Data::AuthenticationSettings(self.authentication_settings()?)
+            }
+            Request::ReviewPull {
+                workspace,
+                worktree,
+            } => {
+                let entry = self.entry(&workspace, &worktree)?;
+                let id = self.active(&workspace)?;
+                self.abandon_review()?;
+                let plan = self.writes.propose_pull(&id, &entry)?;
+                Data::Review(self.set_review(review::Action::Pull(Box::new(plan)))?)
             }
             Request::ReviewAuthentication { change } => {
                 Data::Review(self.review_authentication(change)?)

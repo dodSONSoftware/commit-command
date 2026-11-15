@@ -1157,12 +1157,12 @@ it("keeps scan diagnostics in troubleshooting and push planning with repository 
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  const remoteControls = await screen.findByText("Remotes and upstream");
+  const remoteControls = await screen.findByRole("button", { name: "Remotes" });
   await userEvent.click(remoteControls);
   const planner = screen.getByText("Push repositories with submodules");
   expect(planner).toBeVisible();
   expect(planner.closest(".remote-inspector")).toBe(
-    remoteControls.closest("details"),
+    screen.getByRole("region", { name: "Repository remotes" }),
   );
 });
 

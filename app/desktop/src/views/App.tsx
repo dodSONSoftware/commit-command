@@ -545,16 +545,18 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         {bridge.openSettings ? (
           <SettingsLauncher
             disabled={busy || writeBusy}
-            open={() =>
-              bridge.openSettings!({
+            open={async () => {
+              await bridge.openSettings!({
                 workspace,
                 worktree: entry?.id,
                 theme: nav.theme,
-              })
-            }
+              });
+              await load();
+            }}
           />
         ) : (
           <AiSettings
+            onWorkspacesChanged={load}
             bridge={bridge}
             workspace={workspace}
             worktree={entry?.id}
@@ -1832,16 +1834,6 @@ function Repository({
           ↻ Local refresh
         </button>
       </div>
-      <RemoteInspector
-        revision={resultsRevision}
-        bridge={bridge}
-        workspace={workspace}
-        worktree={entry.id}
-        busy={busy}
-        act={act}
-        enabled={writeEnabled}
-        pushPlanning={pushPlanning}
-      />
       <div className="repository-tabs">
         <button
           aria-pressed={tab.view === "changes"}
@@ -1857,13 +1849,31 @@ function Repository({
         >
           History
         </button>
+        <button
+          aria-pressed={tab.view === "remotes"}
+          className={tab.view === "remotes" ? "active" : ""}
+          onClick={() => setNav(updateTab(nav, entry.id, { view: "remotes" }))}
+        >
+          Remotes
+        </button>
       </div>
       {entry.issue && (
         <p role="alert" className="error">
           {entry.issue.message}
         </p>
       )}
-      {tab.view === "changes" ? (
+      {tab.view === "remotes" ? (
+        <RemoteInspector
+          revision={resultsRevision}
+          bridge={bridge}
+          workspace={workspace}
+          worktree={entry.id}
+          busy={busy}
+          act={act}
+          enabled={writeEnabled}
+          pushPlanning={pushPlanning}
+        />
+      ) : tab.view === "changes" ? (
         <div
           className="changes-grid"
           ref={changesArea}

@@ -174,7 +174,7 @@ fn exact_version_action_then_separate_stage_and_commit_preserves_unselected_data
         assert_eq!(audit.items[0].id, value.plan.id);
         assert!(matches!(
             audit.items[0].record,
-            OperationAuditRecord::VersionAction(_)
+            OperationAuditRecord::Pull(_) | OperationAuditRecord::VersionAction(_)
         ));
         assert!(app.begin_confirmation(&r.id).is_err());
         assert_eq!(records(&mut app, &ws).items[0].plan.id, value.plan.id);

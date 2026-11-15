@@ -58,6 +58,23 @@ export function RemoteInspector({
     null,
   );
   const [captures, setCaptures] = useState<FetchCapturePage | null>(null);
+  useEffect(() => {
+    let live = true;
+    void act(async () => {
+      const next = value(
+        await bridge.request({ kind: "remotes", workspace, worktree }),
+        "remotes",
+      );
+      if (live) {
+        setReport(next);
+        setRemote("");
+        setReference("");
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [bridge, workspace, worktree, act]);
   const readCaptures = useCallback(
     async (offset = 0) =>
       value(
@@ -115,13 +132,16 @@ export function RemoteInspector({
     );
   }
   return (
-    <details className="remote-inspector">
-      <summary>Remotes and upstream</summary>
+    <section className="remote-inspector" aria-label="Repository remotes">
       {reviewDialog}
-      <p>
-        Inspect remote destinations reads local Git configuration. Cached
-        tracking references do not establish the current server state.
-      </p>
+      {report?.remotes.length === 0 ? (
+        <p>
+          This repository has no remote. You can keep working and committing
+          locally.
+        </p>
+      ) : (
+        !report && <p>Loading configured remotes…</p>
+      )}
       <button
         disabled={busy}
         onClick={() =>
@@ -135,64 +155,87 @@ export function RemoteInspector({
           })
         }
       >
-        Inspect remote destinations
+        Refresh remotes
       </button>
-      <button
-        disabled={busy}
-        onClick={() => setShowAuthentication((v) => !v)}
-        aria-expanded={showAuthentication}
-      >
-        Authentication profiles and assignments
-      </button>
-      {showAuthentication && (
-        <AuthenticationSettings
-          key={`${workspace}:${worktree}`}
-          bridge={bridge}
-          workspace={workspace}
-          worktree={worktree}
-          remotes={report?.remotes.map((r) => r.name) ?? []}
-          busy={busy}
-          enabled={enabled}
-          revision={revision}
-          act={act}
-        />
+      {Boolean(report?.upstream_remote && report?.upstream_ref) && (
+        <div>
+          <button
+            disabled={!enabled || busy}
+            onClick={() =>
+              void act(async () => {
+                await review({ kind: "review_pull", workspace, worktree });
+              })
+            }
+          >
+            Pull fetched changes
+          </button>
+          <p>
+            Download and import the remote branch first. Pull updates a clean
+            local branch to its fetched upstream.
+          </p>
+        </div>
       )}
-      {report && (
+      <details className="remote-options">
+        <summary>Connection settings</summary>
+        <button
+          disabled={busy}
+          onClick={() => setShowAuthentication((v) => !v)}
+          aria-expanded={showAuthentication}
+        >
+          Authentication profiles and assignments
+        </button>
+        {showAuthentication && (
+          <AuthenticationSettings
+            key={`${workspace}:${worktree}`}
+            bridge={bridge}
+            workspace={workspace}
+            worktree={worktree}
+            remotes={report?.remotes.map((r) => r.name) ?? []}
+            busy={busy}
+            enabled={enabled}
+            revision={revision}
+            act={act}
+          />
+        )}
+      </details>
+      {report && report.remotes.length > 0 && (
         <>
-          <p>
-            Inspected{" "}
-            <time>{new Date(report.observed_at_ms).toISOString()}</time> ·{" "}
-            {report.branch ? text(report.branch) : "Detached HEAD"}
-          </p>
-          <p>
-            Configured upstream:{" "}
-            {report.upstream_remote && report.upstream_ref
-              ? `${text(report.upstream_remote)} · ${text(report.upstream_ref)}`
-              : "None or ambiguous"}
-          </p>
-          <p>
-            Suggested push remote:{" "}
-            {report.suggested_push_remote
-              ? text(report.suggested_push_remote)
-              : "None"}
-            . Destination selection and authorization remain explicit.
-          </p>
-          {report.issues.map((issue, i) => (
-            <p role="status" key={i}>
-              {text(issue)}
+          <details>
+            <summary>Git configuration details</summary>
+            <p>
+              Inspected{" "}
+              <time>{new Date(report.observed_at_ms).toISOString()}</time> ·{" "}
+              {report.branch ? text(report.branch) : "Detached HEAD"}
             </p>
-          ))}
-          {(report.credential_helper_configured ||
-            report.ssh_command_configured ||
-            report.proxy_configured ||
-            report.tls_verification_disabled) && (
-            <p role="status">
-              Credential helper, SSH command, proxy or TLS overrides are
-              configured. Inspection does not authorize them for network
-              operations.
+            <p>
+              Configured upstream:{" "}
+              {report.upstream_remote && report.upstream_ref
+                ? `${text(report.upstream_remote)} · ${text(report.upstream_ref)}`
+                : "None or ambiguous"}
             </p>
-          )}
-          {report.remotes.length === 0 && <p>No configured remotes.</p>}
+            <p>
+              Suggested push remote:{" "}
+              {report.suggested_push_remote
+                ? text(report.suggested_push_remote)
+                : "None"}
+              . Destination selection and authorization remain explicit.
+            </p>
+            {report.issues.map((issue, i) => (
+              <p role="status" key={i}>
+                {text(issue)}
+              </p>
+            ))}
+            {(report.credential_helper_configured ||
+              report.ssh_command_configured ||
+              report.proxy_configured ||
+              report.tls_verification_disabled) && (
+              <p role="status">
+                Credential helper, SSH command, proxy or TLS overrides are
+                configured. Inspection does not authorize them for network
+                operations.
+              </p>
+            )}
+          </details>
           {report.remotes.map((remote) => (
             <article className="bulk-result" key={remote.name}>
               <h3>{text(remote.name)}</h3>
@@ -247,190 +290,197 @@ export function RemoteInspector({
           ))}
         </>
       )}
-      <h3>Observe one remote branch</h3>
-      <p>
-        A separate review authorizes a network read. Observation does not fetch
-        objects or update local tracking refs. HTTPS uses the assigned profile
-        or explicit startup policy; without either it is credential-free. SSH
-        requires a selected public identity and agent. The review shows
-        effective authentication and certificate or host-key verification.
-      </p>
-      <form
-        className="activity-filters"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (
-            !enabled ||
-            busy ||
-            !remote ||
-            !reference.startsWith("refs/heads/")
-          )
-            return;
-          void act(async () => {
-            await review({
-              kind: "review_remote_observation",
-              workspace,
-              worktree,
-              remote,
-              reference,
-            });
-            await refresh();
-          });
-        }}
-      >
-        <label>
-          Remote to observe
-          <select
-            value={remote}
-            onChange={(event) => setRemote(event.target.value)}
+      {Boolean(report?.remotes.length) && (
+        <details className="remote-options">
+          <summary>Check a remote branch</summary>
+          <p>
+            Review the connection before checking the branch on the server. Your
+            local branch stays unchanged.
+          </p>
+          <form
+            className="activity-filters"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (
+                !enabled ||
+                busy ||
+                !remote ||
+                !reference.startsWith("refs/heads/")
+              )
+                return;
+              void act(async () => {
+                await review({
+                  kind: "review_remote_observation",
+                  workspace,
+                  worktree,
+                  remote,
+                  reference,
+                });
+                await refresh();
+              });
+            }}
           >
-            <option value="">Choose an inspected remote</option>
-            {report?.remotes.map((item) => (
-              <option key={item.name} value={item.name}>
-                {text(item.name)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Full remote branch reference
-          <input
-            maxLength={1024}
-            value={reference}
-            placeholder={report?.branch ?? "refs/heads/main"}
-            onChange={(event) => setReference(event.target.value)}
-          />
-        </label>
-        <button
-          disabled={
-            !enabled ||
-            busy ||
-            !report?.remotes.some((item) => item.name === remote) ||
-            !reference.startsWith("refs/heads/")
-          }
-        >
-          Review remote observation
-        </button>
-      </form>
-      <button disabled={busy} onClick={() => void act(() => refresh())}>
-        Refresh observation results
-      </button>
-      {observations?.items.length === 0 && (
-        <p>No recorded observations for this repository.</p>
+            <label>
+              Remote to observe
+              <select
+                value={remote}
+                onChange={(event) => setRemote(event.target.value)}
+              >
+                <option value="">Choose an inspected remote</option>
+                {report?.remotes.map((item) => (
+                  <option key={item.name} value={item.name}>
+                    {text(item.name)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Full remote branch reference
+              <input
+                maxLength={1024}
+                value={reference}
+                placeholder={report?.branch ?? "refs/heads/main"}
+                onChange={(event) => setReference(event.target.value)}
+              />
+            </label>
+            <button
+              disabled={
+                !enabled ||
+                busy ||
+                !report?.remotes.some((item) => item.name === remote) ||
+                !reference.startsWith("refs/heads/")
+              }
+            >
+              Review remote observation
+            </button>
+          </form>
+        </details>
       )}
-      <p>
-        A completed observation of an existing branch can be downloaded after a
-        separate review. The branch must still match its observed commit.
-        Downloading does not update this repository.
-      </p>
-      <ObservationRecords
-        items={observations?.items ?? []}
-        upstreamDisabled={!enabled || busy}
-        onUpstream={(observation) => {
-          if (!enabled || busy) return;
-          void act(async () => {
-            await review({
-              kind: "review_upstream_setup",
-              workspace,
-              worktree,
-              observation,
-            });
-          });
-        }}
-        previewDisabled={busy}
-        onPreview={(observation) => {
-          if (busy) return;
-          const sequence = ++previewSequence.current;
-          const context = previewContext;
-          void act(async () => {
-            const data = value(
-              await bridge.request({
-                kind: "push_preview",
+      <details className="remote-options">
+        <summary>Branch checks and downloads</summary>
+        <button disabled={busy} onClick={() => void act(() => refresh())}>
+          Refresh observation results
+        </button>
+        {observations?.items.length === 0 && (
+          <p>No recorded observations for this repository.</p>
+        )}
+        <p>
+          A completed observation of an existing branch can be downloaded after
+          a separate review. The branch must still match its observed commit.
+          Downloading does not update this repository.
+        </p>
+        <ObservationRecords
+          items={observations?.items ?? []}
+          upstreamDisabled={!enabled || busy}
+          onUpstream={(observation) => {
+            if (!enabled || busy) return;
+            void act(async () => {
+              await review({
+                kind: "review_upstream_setup",
                 workspace,
                 worktree,
                 observation,
-              }),
-              "push_preview",
-            );
-            if (sequence === previewSequence.current)
-              setPreview({ context, value: data });
-          });
-        }}
-        fetchDisabled={!enabled || busy}
-        onFetch={(observation) => {
-          if (!enabled || busy) return;
-          void act(async () => {
-            await review({
-              kind: "review_fetch_capture",
-              workspace,
-              worktree,
-              observation,
+              });
             });
-            await refreshCaptures();
-          });
-        }}
-      />
-      {preview?.context === previewContext && (
-        <>
-          <PushPreviewResult preview={preview.value} />
-          {preview.value.outgoing_gitlinks.some((r) =>
-            r.mappings.some((m) => !m.issue && m.gitmodules_blob),
-          ) && (
-            <ChildReachabilityForm
-              key={`${previewContext}:${preview.value.generated_at_ms}`}
-              bridge={bridge}
-              workspace={workspace}
-              worktree={worktree}
-              preview={preview.value}
-              busy={busy}
-              act={act}
-            />
-          )}
-        </>
-      )}
-      {observations?.next != null && (
+          }}
+          previewDisabled={busy}
+          onPreview={(observation) => {
+            if (busy) return;
+            const sequence = ++previewSequence.current;
+            const context = previewContext;
+            void act(async () => {
+              const data = value(
+                await bridge.request({
+                  kind: "push_preview",
+                  workspace,
+                  worktree,
+                  observation,
+                }),
+                "push_preview",
+              );
+              if (sequence === previewSequence.current)
+                setPreview({ context, value: data });
+            });
+          }}
+          fetchDisabled={!enabled || busy}
+          onFetch={(observation) => {
+            if (!enabled || busy) return;
+            void act(async () => {
+              await review({
+                kind: "review_fetch_capture",
+                workspace,
+                worktree,
+                observation,
+              });
+              await refreshCaptures();
+            });
+          }}
+        />
+        {preview?.context === previewContext && (
+          <>
+            <PushPreviewResult preview={preview.value} />
+            {preview.value.outgoing_gitlinks.some((r) =>
+              r.mappings.some((m) => !m.issue && m.gitmodules_blob),
+            ) && (
+              <ChildReachabilityForm
+                key={`${previewContext}:${preview.value.generated_at_ms}`}
+                bridge={bridge}
+                workspace={workspace}
+                worktree={worktree}
+                preview={preview.value}
+                busy={busy}
+                act={act}
+              />
+            )}
+          </>
+        )}
+        {observations?.next != null && (
+          <button
+            disabled={busy}
+            onClick={() => void act(() => refresh(observations.next!))}
+          >
+            Load older observations
+          </button>
+        )}
+        <h3>Branch downloads</h3>
         <button
           disabled={busy}
-          onClick={() => void act(() => refresh(observations.next!))}
+          onClick={() => void act(() => refreshCaptures())}
         >
-          Load older observations
+          Refresh branch downloads
         </button>
-      )}
-      <h3>Branch downloads</h3>
-      <button disabled={busy} onClick={() => void act(() => refreshCaptures())}>
-        Refresh branch downloads
-      </button>
-      {captures?.items.length === 0 && (
-        <p>No recorded branch downloads for this repository.</p>
-      )}
-      <FetchCaptureRecords
-        items={captures?.items ?? []}
-        importDisabled={!enabled || busy}
-        onImport={(capture) => {
-          if (!enabled || busy) return;
-          void act(async () => {
-            await review({
-              kind: "review_fetch_import",
-              workspace,
-              worktree,
-              capture,
+        {captures?.items.length === 0 && (
+          <p>No recorded branch downloads for this repository.</p>
+        )}
+        <FetchCaptureRecords
+          items={captures?.items ?? []}
+          importDisabled={!enabled || busy}
+          onImport={(capture) => {
+            if (!enabled || busy) return;
+            void act(async () => {
+              await review({
+                kind: "review_fetch_import",
+                workspace,
+                worktree,
+                capture,
+              });
             });
-          });
-        }}
-      />
-      <p>
-        Captured branch imports and interrupted publication recovery are listed
-        in Operation results.
-      </p>
-      {captures?.next != null && (
-        <button
-          disabled={busy}
-          onClick={() => void act(() => refreshCaptures(captures.next!))}
-        >
-          Load older branch downloads
-        </button>
-      )}
+          }}
+        />
+        <p>
+          Captured branch imports and interrupted publication recovery are
+          listed in Operation results.
+        </p>
+        {captures?.next != null && (
+          <button
+            disabled={busy}
+            onClick={() => void act(() => refreshCaptures(captures.next!))}
+          >
+            Load older branch downloads
+          </button>
+        )}
+      </details>
       {pushPlanning}
-    </details>
+    </section>
   );
 }

@@ -314,7 +314,9 @@ fn set_settings_theme<R: tauri::Runtime>(
 fn settings_request(request: &Request) -> bool {
     matches!(
         request,
-        Request::AppPreferences {}
+        Request::Workspaces {}
+            | Request::Remove { .. }
+            | Request::AppPreferences {}
             | Request::SaveAppPreference { .. }
             | Request::AiSettings {}
             | Request::SaveAiSettings {
@@ -457,6 +459,7 @@ fn mutating_request(request: &Request) -> bool {
             | Request::ReviewVersionAction { .. }
             | Request::ReviewVersionRecovery { .. }
             | Request::ReviewVersionStage { .. }
+            | Request::ReviewPull { .. }
             | Request::ReviewAuthentication { .. }
             | Request::ReviewTrust { .. }
             | Request::ReviewBatch { .. }
@@ -525,6 +528,7 @@ fn dispatch<R: tauri::Runtime>(
                 | Request::ReviewVersionAction { .. }
                 | Request::ReviewVersionRecovery { .. }
                 | Request::ReviewVersionStage { .. }
+                | Request::ReviewPull { .. }
                 | Request::ReviewAuthentication { .. }
                 | Request::ReviewTrust { .. }
                 | Request::ReviewBatch { .. }

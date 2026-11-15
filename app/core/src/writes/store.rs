@@ -429,6 +429,21 @@ impl ControlledWrites {
         common: &str,
         except: Option<&str>,
     ) -> Result<()> {
+        #[cfg(feature = "application-services")]
+        self.ensure_pull_resolved(common)?;
+        #[cfg(not(feature = "application-services"))]
+        {
+            let pending: bool = self.workspace.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM state WHERE key LIKE 'pull:%' AND json_extract(value,'$.plan.metadata.common_binding')=?1 AND json_extract(value,'$.phase') IN ('running','needs_attention'))",
+                [common], |row| row.get(0),
+            )?;
+            if pending {
+                return Err(fail(
+                    ErrorKind::Busy,
+                    "Inspect interrupted Pull in the application before another repository write",
+                ));
+            }
+        }
         let version_pending:bool=self.workspace.connection().query_row("SELECT EXISTS(SELECT 1 FROM state WHERE key LIKE 'version-action:%' AND json_extract(value,'$.value.plan.metadata.common_binding')=?1 AND json_extract(value,'$.value.phase') IN ('preparing','replacing','unconfirmed'))",[common],|r|r.get(0))?;
         if version_pending {
             return Err(fail(

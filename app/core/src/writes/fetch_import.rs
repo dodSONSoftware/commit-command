@@ -128,7 +128,7 @@ impl ControlledWrites {
         }
         Ok(stored)
     }
-    fn ensure_local_writes_resolved(&mut self, common: &str) -> Result<()> {
+    pub(super) fn ensure_local_writes_resolved(&mut self, common: &str) -> Result<()> {
         let pending:bool=self.workspace.connection().query_row("SELECT EXISTS(SELECT 1 FROM write_operations WHERE json_extract(payload,'$.metadata.common_binding')=?1 AND json_extract(payload,'$.phase') NOT IN ('complete','blocked','published_with_post_processing_failure','cancelled_before_publication','proposed','approved','needs_reauthorization'))",[common],|r|r.get(0))?;
         if pending {
             return Err(fail(

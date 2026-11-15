@@ -56,6 +56,12 @@ export function AuthenticationSettings({
   const review = (change: Change) =>
     void act(async () => {
       await bridge.request({ kind: "review_authentication", change });
+      setSettings(
+        value(
+          await bridge.request({ kind: "authentication_settings" }),
+          "authentication_settings",
+        ),
+      );
     });
   const browse = (
     kind: "helper" | "known_hosts" | "public_identity" | "ca_file",

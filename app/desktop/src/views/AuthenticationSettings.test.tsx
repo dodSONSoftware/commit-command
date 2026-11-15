@@ -86,6 +86,7 @@ it("proposes only nonsecret profile fields, without network or credential reques
   expect(request.mock.calls.map(([r]) => r.kind)).toEqual([
     "authentication_settings",
     "review_authentication",
+    "authentication_settings",
   ]);
   expect(document.querySelector('input[type="password"]')).toBeNull();
 });
@@ -223,4 +224,46 @@ it("native file selection changes only the draft and cancellation preserves its 
   );
   expect(picker).toHaveBeenCalledWith("helper");
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("shows a newly saved profile without reopening authentication settings", async () => {
+  const request = setup();
+  await screen.findByText("No saved authentication profiles.");
+  request.mockResolvedValueOnce({ kind: "executed", value: { result: {} } });
+  request.mockResolvedValueOnce({
+    kind: "authentication_settings",
+    value: {
+      revision: "two",
+      assignments: [],
+      profiles: [
+        {
+          id: "new",
+          name: "Local Gitea tests",
+          tools: [],
+          policy: {
+            kind: "https",
+            helper: "/tools/helper",
+            account: "testadmin",
+            ca_file: null,
+          },
+        },
+      ],
+    },
+  });
+  fireEvent.change(screen.getByLabelText("Profile name"), {
+    target: { value: "Local Gitea tests" },
+  });
+  fireEvent.change(screen.getByLabelText("Credential helper executable"), {
+    target: { value: "/tools/helper" },
+  });
+  fireEvent.change(screen.getByLabelText("Nonsecret account"), {
+    target: { value: "testadmin" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Review profile settings" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Local Gitea tests" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("No saved authentication profiles.")).toBeNull();
 });

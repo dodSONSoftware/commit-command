@@ -156,6 +156,11 @@ export type Request =
       kind: "authentication_choices";
     }
   | {
+      kind: "review_pull";
+      workspace: string;
+      worktree: string;
+    }
+  | {
       change: Change;
       kind: "review_authentication";
     }
@@ -442,7 +447,8 @@ export type ReviewedOperation =
   | "observe_branch"
   | "download_branch"
   | "import_branch"
-  | "set_upstream";
+  | "set_upstream"
+  | "pull";
 export type AiImportChoice =
   | {
       kind: "add";
@@ -642,7 +648,8 @@ export type OperationAuditKind =
   | "push_check"
   | "push_publication"
   | "push_batch"
-  | "version_action";
+  | "version_action"
+  | "pull";
 export type OperationAuditResult =
   | "pending"
   | "complete"

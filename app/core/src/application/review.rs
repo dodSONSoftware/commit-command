@@ -10,6 +10,7 @@ pub enum ReviewedOperation {
     DownloadBranch,
     ImportBranch,
     SetUpstream,
+    Pull,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -46,6 +47,7 @@ pub(super) enum Action {
     },
     Version(Box<crate::actions::version::VersionPlan>),
     VersionRecovery(Box<crate::actions::version::VersionRecovery>),
+    Pull(Box<crate::writes::pull::PullPlan>),
     Authentication(Box<super::authentication::SettingsPlan>),
     Trust {
         workspace: WorkspaceId,
@@ -197,6 +199,11 @@ impl Application {
             },
             Action::Version(plan)=>("Review exact version Action".into(),format!("Approve this typed definition and one invocation only.\nWorktree: {}\nFile: {}\nOld: {}\nNew: {}\nIncrement: {:?}; prerelease: {:?}\nReplace only the exact reviewed regular file, preserving its mode and newline. The previous file is retained in private recovery storage. No hooks, AI, network, index, refs or commit. Staging and committing require separate fresh reviews. Context drift stops execution; a last-instant external edit is retained and reported for reconciliation. Interrupted replacement is inspected without replay or double increment.\nDigest: {}",plan.metadata.root.display(),plan.path.display(),plan.version.old,plan.version.new,plan.version.increment,plan.version.prerelease,plan.digest),serde_json::to_string_pretty(plan)?),
             Action::VersionRecovery(review)=>("Review observed version Action outcome".into(),format!("Invocation: {}\nFile: {}\nObserved: {:?}\nRecord this observed state only. No file, index, ref, hook, AI or network operation is replayed. Conflicting external content is preserved. The previous file or unfinished candidate is retained in private recovery storage; new mutation/staging requires fresh review.",review.invocation.plan.id,review.invocation.plan.path.display(),review.observed),serde_json::to_string_pretty(review)?),
+            Action::Pull(plan) => (
+                "Review Pull".into(),
+                format!("Fast-forward {} to fetched upstream {}.\nCurrent commit: {}\nTarget commit: {}\nThe working tree and index must be clean. Hooks are disabled for this update.", plan.branch, plan.tracking_ref, plan.old, plan.target),
+                serde_json::to_string_pretty(plan)?,
+            ),
             Action::Authentication(plan) => (
                 "Review authentication settings".into(),
                 format!("Requested change:\n{}\nSave the exact nonsecret profiles and remote assignments below. Selected helpers run unsandboxed as your user and may prompt during separately approved operations. Saving settings does not call a credential helper, contact a server, trust a repository or approve any network operation. Unknown or changed SSH host keys stop execution; verify and update known_hosts externally. Any settings revision invalidates outstanding authenticated network reviews.",plan.description),
@@ -269,6 +276,7 @@ impl Application {
             result
         }
         let operation = match &action {
+            Action::Pull(_) => Some(ReviewedOperation::Pull),
             Action::Batch(_) => Some(ReviewedOperation::BulkCommit),
             Action::PushPublication(_) => Some(ReviewedOperation::Push),
             Action::PushCheck(_) => Some(ReviewedOperation::PrePushCheck),
@@ -467,6 +475,11 @@ impl Application {
                     ));
                 }
                 serde_json::to_value(self.writes.recover_version(&review)?)?
+            }
+            Action::Pull(plan) => {
+                self.active(&plan.workspace.0)?;
+                self.entry(&plan.workspace.0, &plan.worktree.0)?;
+                serde_json::to_value(self.writes.execute_pull(&plan, cancellation)?)?
             }
             Action::Authentication(plan) => self.apply_authentication(*plan, cancellation)?,
             Action::PushPublication(plan) => {
