@@ -3,6 +3,9 @@ import {
   initialState,
   toggleSelection,
   openTab,
+  updateTab,
+  repositoryView,
+  normalizeRepositoryViews,
   closeTab,
   buildTree,
   pathText,
@@ -27,6 +30,7 @@ describe("identity and navigation", () => {
     let state = openTab(initialState, entry);
     state = {
       ...state,
+      repository_view: "history",
       tabs: state.tabs.map((t) => ({ ...t, view: "history" })),
       drafts: { parent: "keep my draft" },
     };
@@ -214,5 +218,63 @@ it("keeps invalid UTF-8 and bidi controls visible instead of conflating display 
   );
   expect(pathText({ encoding: "utf8", value: "safe\u202eevil" })).toContain(
     "\\u202e",
+  );
+});
+
+it("opens new clean repository tabs in Changes while preserving existing destinations", () => {
+  const entry = fixtureEntry("clean", "clean");
+  entry.status!.counts = {
+    staged: 0,
+    unstaged: 0,
+    untracked: 0,
+    conflicted: 0,
+  };
+  entry.status!.changes = [];
+  const opened = openTab(initialState, entry);
+  expect(opened.tabs[0].view).toBe("changes");
+  const resumed = {
+    ...opened,
+    repository_view: "history",
+    tabs: opened.tabs.map((tab) => ({ ...tab, view: "history" })),
+  };
+  expect(openTab(resumed, entry).tabs[0].view).toBe("history");
+});
+
+it("shares the repository view across existing/new tabs and after all tabs close", () => {
+  const a = fixtureEntry("a", "a");
+  const b = fixtureEntry("b", "b");
+  let state = openTab(openTab(initialState, a), b);
+  state = updateTab(state, b.id, { view: "remotes" });
+  expect(state.tabs.every((tab) => tab.view === "remotes")).toBe(true);
+  state = openTab(state, a);
+  expect(repositoryView(state)).toBe("remotes");
+  state = updateTab(state, a.id, { view: "history" });
+  state = closeTab(closeTab(state, a.id), b.id);
+  state = openTab(state, fixtureEntry("c", "c"));
+  expect(repositoryView(state)).toBe("history");
+  expect(state.tabs[0].view).toBe("history");
+});
+it("migrates independent legacy views from the active tab and then ignores per-tab differences", () => {
+  const opened = openTab(
+    openTab(initialState, fixtureEntry("a", "a")),
+    fixtureEntry("b", "b"),
+  );
+  const legacy = {
+    ...opened,
+    repository_view: null,
+    tabs: opened.tabs.map((tab) => ({
+      ...tab,
+      view: tab.worktree === "b" ? "history" : "changes",
+    })),
+  };
+  const shared = normalizeRepositoryViews(legacy);
+  expect(shared.repository_view).toBe("history");
+  expect(shared.tabs.every((tab) => tab.view === "history")).toBe(true);
+  const inconsistent = {
+    ...shared,
+    tabs: shared.tabs.map((tab) => ({ ...tab, view: "remotes" })),
+  };
+  expect(repositoryView(openTab(inconsistent, fixtureEntry("a", "a")))).toBe(
+    "history",
   );
 });

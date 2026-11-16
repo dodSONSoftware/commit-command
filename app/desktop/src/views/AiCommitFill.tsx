@@ -12,7 +12,9 @@ export function AiCommitFill({
   busy,
   onUse,
   beginUpdate,
+  buttonLabel = "Generate message",
 }: {
+  buttonLabel?: string;
   bridge: Bridge;
   workspace: string;
   worktree: string;
@@ -318,45 +320,61 @@ export function AiCommitFill({
   return (
     <div className="ai-commit-fill">
       <button
+        type="button"
         disabled={!!reason || generating}
         aria-busy={generating}
-        title={reason ?? undefined}
+        title={
+          reason ??
+          "Generate a commit message using included file context and your configured AI server."
+        }
         onClick={() => void generate()}
       >
-        {generating ? "Generating message…" : "Fill with AI"}
+        {generating ? "Generating message…" : buttonLabel}
       </button>
-      <dl className="ai-generation-info" aria-label="AI generation information">
-        <div>
-          <dt>Total duration</dt>
-          <dd>
-            {metrics?.total_duration_ms != null
-              ? `${(metrics.total_duration_ms / 1000).toFixed(1)} s`
-              : elapsed != null
-                ? `${(elapsed / 1000).toFixed(1)} s`
-                : "—"}
-          </dd>
+      {(metrics || elapsed != null) && (
+        <div className="ai-generation-details">
+          <h3>Generation details</h3>
+          <dl
+            className="ai-generation-info"
+            aria-label="AI generation information"
+          >
+            <div>
+              <dt>Total duration</dt>
+              <dd>
+                {metrics?.total_duration_ms != null
+                  ? `${(metrics.total_duration_ms / 1000).toFixed(1)} s`
+                  : elapsed != null
+                    ? `${(elapsed / 1000).toFixed(1)} s`
+                    : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Generation speed</dt>
+              <dd>
+                {metrics?.tokens_per_second != null
+                  ? `${metrics.tokens_per_second.toFixed(1)} tokens/s`
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Input tokens</dt>
+              <dd>{metrics?.input_tokens?.toLocaleString() ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Output tokens</dt>
+              <dd>{metrics?.output_tokens?.toLocaleString() ?? "—"}</dd>
+            </div>
+          </dl>
         </div>
-        <div>
-          <dt>Generation speed</dt>
-          <dd>
-            {metrics?.tokens_per_second != null
-              ? `${metrics.tokens_per_second.toFixed(1)} tokens/s`
-              : "—"}
-          </dd>
-        </div>
-        <div>
-          <dt>Input tokens</dt>
-          <dd>{metrics?.input_tokens?.toLocaleString() ?? "—"}</dd>
-        </div>
-        <div>
-          <dt>Output tokens</dt>
-          <dd>{metrics?.output_tokens?.toLocaleString() ?? "—"}</dd>
-        </div>
-      </dl>
+      )}
       {generating && (
         <div className="operation-progress">
           <WorkingStatus label={progress} />
-          <button disabled={cancelling} onClick={() => void cancel()}>
+          <button
+            type="button"
+            disabled={cancelling}
+            onClick={() => void cancel()}
+          >
             {cancelling ? "Cancelling…" : "Cancel"}
           </button>
         </div>

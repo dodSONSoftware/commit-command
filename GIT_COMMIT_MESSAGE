@@ -1,15 +1,20 @@
-feat: add workspace management and reviewed fast-forward pull
+feat: improve repository review and workspace workflows
 
-[0.3.0] Tin Ferret
+[0.4.0] Bronze Ferret
 
-- settings: Add saved-workspace selection, removal, and clear-all controls with dropdown refresh
-- remotes: Add a dedicated tab with automatic configuration loading and simpler empty states
-- core: Add clean fast-forward Pull with frozen reviews, durable outcomes, recovery guards, and audit history
-- authentication: Refresh saved profiles and assignments after changes
-- tests: Cover workspace management, remote loading, Pull execution and refusal, and interrupted-state reconciliation
-- docs: Record bounded Pull scope and native Gitea validation, and extend the commit workflow with changelog maintenance
-- VERSION: Increment the root release version from 0.2.6 to 0.3.0
-- README.md: Update Tin Ferret release information
-- CHANGELOG.md: Add the dated 0.3.0 release entry
+- changes: Add per-file Stage/Unstage, toggleable previews, filename copying, readable diffs and resizable panes
+- ignore: Add untracked-file ignore, searchable ignored-file previews, Unignore and a guarded root .gitignore editor
+- navigation: Share Changes/History/Remotes selection across repositories and migrate legacy saved state
+- workspace: Add startup recovery, saved-folder matching, workspace closing and separate-workspace creation
+- activity: Unify UTC periods, timeline/repository/calendar views, refresh overlays and shallow-history coverage
+- bulk: Combine repository selection/readiness cards, clarify message sources, expose structured review/progress and clear completed selections
+- remotes: Rework connection/task/authentication controls and disable the entire task card without configured remotes
+- settings: Improve pane restoration, full-width layouts, save feedback, AI setup and saved-workspace management
+- feedback: Dismiss operation notices on results navigation, explain stale commit reviews and offer explicit refresh/review recovery
+- ai: Keep generation details visible and use explicit AI Assist source authorization without a redundant dialog
+- tests/docs: Expand regression coverage and document current workflows, acceptance limits and local installation evidence
+- VERSION: Increment the root release version from 0.3.0 to 0.4.0
+- README.md: Place Bronze Ferret release information immediately below the project title
+- CHANGELOG.md: Add the dated 0.4.0 entry and preserve the prior 0.3.0 release
 
 developed by Randel Dodson and AI

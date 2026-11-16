@@ -42,7 +42,7 @@ export function FileStatus({
       aria-label={label}
       title={label}
     >
-      {code}
+      {label}
     </span>
   );
 }

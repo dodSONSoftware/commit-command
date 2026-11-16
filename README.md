@@ -1,6 +1,8 @@
 # Commit Command
 
-**Release:** Tin Ferret — version 0.3.0.
+**Release:** Bronze Ferret — version 0.4.0.
+
+Current interaction details, including inline Bulk Commit selection, filename copying and ignore management, are in the [desktop UI guide](docs/DESKTOP_UI_GUIDE.md). The [November 16 reconciliation](docs/reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) records the latest UI changes, validation and local installation limits.
 
 Commit Command (formerly GitFleet) is a macOS multi-repository Git workspace
 manager under development. It provides persistent workspaces, repository discovery
@@ -12,7 +14,7 @@ upstream setup, push dependency planning, separately reviewed pre-push checks
 and exact individual fast-forward publication with uncertain-outcome recovery
 are implemented within bounded acceptance envelopes. Guided push queues, guarded
 SemVer Actions, optional AI settings/templates and native-approved provider
-diagnostics/source message suggestions, read-only unsaved-editor repository tests
+diagnostics plus explicit AI Assist source message suggestions, read-only unsaved-editor repository tests
 and endpoint-bound macOS Keychain authentication are implemented
 with selected acceptance. **Ordinary desktop builds enable controlled Git trust, writes and supported remote
 execution through the default `desktop-writes` feature. Acceptance remains partial. Hierarchical AI analysis,

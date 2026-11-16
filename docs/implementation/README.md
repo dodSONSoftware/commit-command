@@ -1,5 +1,7 @@
 # Commit Command completion handoff
 
+November 16 update: [current desktop workflows](../DESKTOP_UI_GUIDE.md) and [UI reconciliation/evidence](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) supersede earlier UI/default assumptions in this planning baseline. Inline repository selection, Changes ignore/editor/copy controls, shared feedback and Settings/Remotes/Activity revisions are implemented. Default `desktop-writes` is enabled; bounded clean fast-forward Pull is implemented under D-049. Historical case definitions/results remain evidence for their checkpoints; full native/accessibility/release acceptance still follows [execution status](../EXECUTION_STATUS.md).
+
 Use this package to complete the macOS first release from baseline `17ea585` without rediscovering the remaining implementation and acceptance work.
 
 Read in this order:
@@ -13,7 +15,7 @@ Begin with P00 reconciliation and P01 fixture/evidence support. P13A backup prim
 
 [EXECUTION_STATUS.md](../EXECUTION_STATUS.md) remains the maintained live status/evidence ledger. This package defines remaining execution work; it does not claim that its catalog cases have passed or authorize live-service access, write-default changes, commits or release publication.
 
-The original product specification, decisions and accepted support exclusions remain binding. Linux/Windows, Pull/branch mutation, hunk staging, selective hook toggles, arbitrary Actions and a persistent background service are not implicit new scope.
+The original product specification, decisions and accepted support exclusions remain binding. Linux/Windows, broader merge/checkout/branch mutation beyond the implemented clean fast-forward Pull, hunk staging, selective hook toggles, arbitrary Actions and a persistent background service are not implicit new scope.
 
 Validate the handoff structure and identifier coverage from the repository root:
 

@@ -21,7 +21,7 @@ const snapshot: Snapshot = {
   observed_at_ms: 0,
 };
 it.each([
-  [0, 0, "✓ Up to date", "success"],
+  [0, 0, "✓ Matches local tracking ref", "success"],
   [3, 0, "↑ Ahead 3", "modified"],
   [0, 7, "↓ Behind 7", "warning"],
   [3, 7, "↕ Diverged · ↑ 3 ↓ 7", "warning"],

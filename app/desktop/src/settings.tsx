@@ -17,6 +17,7 @@ declare global {
   interface Window {
     __COMMIT_COMMAND_SETTINGS__: {
       ai?: AiSuggestionsContext;
+      section?: "appearance" | "ai" | "workspaces";
       workspace: string | null;
       worktree?: string;
       theme: string;
@@ -122,6 +123,14 @@ function SettingsWindow() {
         )
       ) : (
         <AiSettings
+          initialSection={context.section ?? undefined}
+          onSectionChange={(section) => {
+            void getCurrentWebviewWindow()
+              .setTitle(
+                `Commit Command — ${section === "ai" ? "AI" : section === "appearance" ? "Appearance" : "Workspaces"} Settings`,
+              )
+              .catch((error) => setError(String(error)));
+          }}
           bridge={bridge}
           workspace={context.workspace}
           worktree={context.worktree}
@@ -137,9 +146,9 @@ function SettingsWindow() {
           }
           theme={theme}
           onThemeChange={(next) => {
-            void invoke("set_settings_theme", { theme: next })
-              .then(() => setTheme(next))
-              .catch((e) => setError(String(e)));
+            return invoke<void>("set_settings_theme", { theme: next }).then(
+              () => setTheme(next),
+            );
           }}
           uiScale={scale}
           onUiScaleChange={async (next) => {

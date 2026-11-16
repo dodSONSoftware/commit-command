@@ -2,8 +2,10 @@ import type { Snapshot } from "../services/response.generated";
 
 export function RepositoryRemoteStatus({
   snapshot,
+  compact = false,
 }: {
   snapshot?: Snapshot | null;
+  compact?: boolean;
 }) {
   const remotes = snapshot?.remotes;
   const tracking = snapshot?.tracking;
@@ -26,7 +28,7 @@ export function RepositoryRemoteStatus({
               ? `↓ Behind ${behind}`
               : ahead > 0
                 ? `↑ Ahead ${ahead}`
-                : "✓ Up to date";
+                : "✓ Matches local tracking ref";
   const tone =
     noRemotes || !known || !tracking || !comparable
       ? ""
@@ -35,10 +37,25 @@ export function RepositoryRemoteStatus({
         : ahead > 0
           ? "modified"
           : "success";
+  const state = noRemotes
+    ? "no-remote"
+    : !known
+      ? "unknown"
+      : !tracking
+        ? "no-upstream"
+        : !comparable
+          ? "unknown"
+          : ahead > 0 && behind > 0
+            ? "diverged"
+            : behind > 0
+              ? "behind"
+              : ahead > 0
+                ? "ahead"
+                : "matches";
   return (
     <div className="remote-status">
-      <span className={`badge ${tone}`}>{label}</span>
-      {tracking && !noRemotes && (
+      <span className={`badge ${tone} sync-${state}`}>{label}</span>
+      {tracking && !noRemotes && !compact && (
         <small className="table-path">Compared with local tracking ref</small>
       )}
       <details>

@@ -57,3 +57,7 @@ Thumbs.db
 *.log
 *.tmp
 *.bak
+
+# dodson Labs
+GIT_COMMIT_MESSAGE
+git-commit-message-instructions.md

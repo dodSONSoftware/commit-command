@@ -2,10 +2,18 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchMessageSource {
+    Shared,
+    Repository,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BatchConfiguration {
     pub mode: BatchMode,
+    #[serde(default)]
+    pub message_source: Option<BatchMessageSource>,
     pub excluded: Vec<NativePath>,
     pub hooks: HookPolicy,
     pub signing: SigningPreference,
@@ -71,7 +79,9 @@ impl Application {
         let id = self.active(workspace)?;
         state::validate(navigation)?;
         bulk.validate()?;
-        let navigation = serde_json::to_string(navigation)?;
+        let mut navigation = navigation.clone();
+        navigation.normalize_repository_view();
+        let navigation = serde_json::to_string(&navigation)?;
         let bulk = serde_json::to_string(bulk)?;
         let tx = self.writes.workspace.connection().transaction()?;
         tx.execute(

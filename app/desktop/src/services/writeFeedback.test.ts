@@ -70,3 +70,40 @@ it.each(["stage", "unstage"] as const)(
     expect(feedback.message).toContain("post-index-change");
   },
 );
+
+it("offers refresh/review only for a confirmed unpublished working-content stale review", () => {
+  const commit: WriteRequest = {
+    kind: "commit",
+    selected: [
+      { path: { encoding: "utf8", value: "file.txt" }, source: "working_tree" },
+    ],
+    message: "message",
+    hooks: "execute",
+    signing: "configured",
+  };
+  const reason = "StaleReview: Selected working content changed";
+  const payload = (phase: string, published: boolean): Payload => ({
+    kind: "executed",
+    value: { result: { phase, published, reason } },
+  });
+  expect(writeFeedback(payload("blocked", false), commit, 1)).toMatchObject({
+    error: true,
+    refreshReview: true,
+    message: expect.stringContaining("A selected file changed"),
+  });
+  expect(writeFeedback(payload("blocked", false), commit, 1).message).toContain(
+    "No commit was created",
+  );
+  for (const result of [
+    payload("published_needs_reconciliation", true),
+    payload("uncertain_outcome", false),
+    payload("blocked", true),
+  ]) {
+    expect(writeFeedback(result, commit, 1)).not.toHaveProperty(
+      "refreshReview",
+    );
+  }
+  expect(writeFeedback(payload("blocked", false), stage, 1)).not.toHaveProperty(
+    "refreshReview",
+  );
+});

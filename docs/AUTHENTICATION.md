@@ -1,10 +1,14 @@
 # GitFleet authentication on macOS
 
-Authentication is explicit and per remote. GitFleet uses existing credential helpers and SSH agents; it does not collect passwords/tokens, manage a credential store, load private keys or authenticate from background monitoring. Ordinary development builds remain read-only until the remaining write acceptance is completed. The steps below describe the enabled acceptance build and intended first-release behavior.
+## Current navigation and capability
+
+Open a repository's **Remotes** tab to see automatically loaded connection cards and contextual authentication controls. **Find local authentication tools** is explicit discovery, not automatic assignment or credential lookup. Manual helper/agent fields remain available, and saving/reviewing profiles and assignments refreshes their displayed state. The [desktop UI guide](DESKTOP_UI_GUIDE.md#remotes) describes task entry points and closed saved-check/download sections. Ordinary desktop builds enable `desktop-writes` by default; read-only builds remain explicit. These presentation changes do not grant network authority or relax destination/host checks.
+
+Authentication is explicit and per remote. GitFleet uses existing credential helpers and SSH agents; it does not collect passwords/tokens, manage a credential store, load private keys or authenticate from background monitoring. Ordinary desktop builds enable controlled remote execution; trust, exact destination review and the supported transport envelope remain required.
 
 ## Configure a profile
 
-1. Open a repository, expand **Remotes and upstream**, and choose **Inspect remote destinations**. Check the actual URL and remote name.
+1. Open a repository’s **Remotes** tab. Its cards load local destinations automatically; check the actual URL and remote name.
 2. Open **Authentication profiles and assignments**. **Find local authentication tools** suggests the installed Git macOS Keychain helper, public-key filenames, known-hosts file and a usable advertised agent socket. Discovery does not query credentials/agent keys or select an account/profile automatically.
 3. Choose a method and a descriptive profile name. Use the suggestion selectors or native **Browse** buttons. Paths may also be entered explicitly; text correction is disabled so literal characters survive.
 4. For HTTPS, select the credential helper executable and enter the nonsecret Git account. An optional CA file selects private-server trust without changing the system trust store. Never enter a password or PAT into the account field.

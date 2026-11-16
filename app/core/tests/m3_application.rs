@@ -836,6 +836,8 @@ fn navigation_migration_restart_and_newer_data_are_preserved() {
             reference: "refs/heads/main".into(),
             since: Some(1_709_164_800),
             until: Some(1_709_251_199),
+            selected_day: Some("2024-02-29".into()),
+            period: ActivityPeriod::Custom,
         },
         ..DesktopState::default()
     };
@@ -1700,6 +1702,7 @@ fn bulk_composer_state_is_durable_workspace_scoped_and_does_not_change_git() {
         configurations: BTreeMap::from([(
             wt.clone(),
             BatchConfiguration {
+                message_source: Some(BatchMessageSource::Shared),
                 mode: BatchMode::IndexOnly,
                 excluded: vec![NativePath::from_path(Path::new("file.txt"))],
                 hooks: HookPolicy::BypassAll,
@@ -1809,6 +1812,7 @@ fn invalid_bulk_preferences_do_not_replace_the_last_valid_draft() {
     )
     .unwrap();
     let config = |excluded| BatchConfiguration {
+        message_source: None,
         mode: BatchMode::ReviewAll,
         excluded,
         hooks: HookPolicy::Execute,
@@ -5058,4 +5062,713 @@ fn pull_restart_reconciles_without_replay_and_preserves_unresolved_changes() {
             if published { &target } else { &old }
         );
     }
+}
+
+#[test]
+fn workspace_picker_matches_existing_canonical_roots_without_creating_or_consuming_selection() {
+    let (f, mut app, ws, _) = setup();
+    let alias = f.root.join("repo-alias");
+    std::os::unix::fs::symlink(&f.repo, &alias).unwrap();
+    let picker = app.register_directory(&alias).unwrap();
+    let Data::WorkspaceFolderMatches(matches) = app
+        .request(
+            app.epoch(),
+            Request::WorkspaceFolderMatches {
+                picker: picker.clone(),
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].id.0, ws);
+    // An explicitly separate definition remains possible using the same native selection.
+    app.request(
+        app.epoch(),
+        Request::Create {
+            name: "Separate settings".into(),
+            picker,
+        },
+    )
+    .unwrap();
+    let Data::Workspaces(list) = app
+        .request(app.epoch(), Request::Workspaces {})
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(list.workspaces.len(), 2);
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::WorkspaceFolderMatches {
+                picker: "unregistered".into()
+            }
+        )
+        .is_err());
+}
+#[test]
+fn workspace_destination_is_additive_to_old_saved_state_and_survives_restart() {
+    let (f, mut app, ws, _) = setup();
+    let mut legacy = serde_json::to_value(DesktopState::default()).unwrap();
+    legacy.as_object_mut().unwrap().remove("destination");
+    legacy.as_object_mut().unwrap().remove("overview_details");
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("overview_calendar_collapsed");
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("overview_hide_zero_days");
+    let legacy: DesktopState = serde_json::from_value(legacy).unwrap();
+    assert_eq!(legacy.destination, WorkspaceDestination::Repositories);
+    assert!(!legacy.overview_details);
+    assert!(!legacy.overview_calendar_collapsed);
+    assert!(!legacy.overview_hide_zero_days);
+    let state = DesktopState {
+        destination: WorkspaceDestination::Activity,
+        overview_details: true,
+        overview_calendar_collapsed: true,
+        overview_hide_zero_days: true,
+        ..legacy
+    };
+    app.request(
+        app.epoch(),
+        Request::SaveState {
+            workspace: ws.clone(),
+            state,
+        },
+    )
+    .unwrap();
+    drop(app);
+    let mut reopened = Application::open(&f.root.join("state"), fixture_options(&f)).unwrap();
+    let Data::State(saved) = reopened
+        .request(reopened.epoch(), Request::LoadState { workspace: ws })
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(saved.destination, WorkspaceDestination::Activity);
+    assert!(saved.overview_details);
+    assert!(saved.overview_calendar_collapsed);
+    assert!(saved.overview_hide_zero_days);
+}
+
+#[test]
+fn desktop_can_show_restoration_before_initial_scan_and_refreshes_before_ready() {
+    let (f, app, ws, _) = setup();
+    drop(app);
+    fs::write(f.repo.join("new-on-restart.txt"), "external change").unwrap();
+    let mut reopened =
+        Application::open_for_desktop(&f.root.join("state"), fixture_options(&f)).unwrap();
+    let Data::Workspaces(saved) = reopened
+        .request(reopened.epoch(), Request::Workspaces {})
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(saved.active.as_deref(), Some(ws.as_str()));
+    let Data::Inventory(current) = reopened
+        .request(reopened.epoch(), Request::Scan { workspace: ws })
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert!(current.entries[0]
+        .status
+        .as_ref()
+        .unwrap()
+        .changes
+        .iter()
+        .any(|change| change.path.display() == "new-on-restart.txt"));
+}
+
+#[test]
+fn closing_workspace_preserves_definitions_drafts_and_repository_files() {
+    let (f, mut app, ws, wt) = setup();
+    let before = tree_bytes(&f.repo);
+    let mut state = DesktopState::default();
+    state.drafts.insert(wt.clone(), "Keep this draft".into());
+    app.request(
+        app.epoch(),
+        Request::SaveState {
+            workspace: ws.clone(),
+            state,
+        },
+    )
+    .unwrap();
+    let epoch = app.epoch();
+    assert!(app
+        .request(
+            epoch,
+            Request::CloseWorkspace {
+                workspace: "unknown".into()
+            }
+        )
+        .is_err());
+    app.request(
+        epoch,
+        Request::CloseWorkspace {
+            workspace: ws.clone(),
+        },
+    )
+    .unwrap();
+    assert_ne!(epoch, app.epoch());
+    let Data::Workspaces(saved) = app
+        .request(app.epoch(), Request::Workspaces {})
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(saved.active, None);
+    assert_eq!(saved.workspaces.len(), 1);
+    assert!(!app.reconcile().unwrap());
+    assert_eq!(tree_bytes(&f.repo), before);
+    drop(app);
+    let mut app =
+        Application::open_for_desktop(&f.root.join("state"), fixture_options(&f)).unwrap();
+    let Data::Workspaces(saved) = app
+        .request(app.epoch(), Request::Workspaces {})
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(saved.active, None);
+    app.request(
+        app.epoch(),
+        Request::Activate {
+            workspace: ws.clone(),
+        },
+    )
+    .unwrap();
+    let Data::State(saved) = app
+        .request(app.epoch(), Request::LoadState { workspace: ws })
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(
+        saved.drafts.get(&wt).map(String::as_str),
+        Some("Keep this draft")
+    );
+}
+
+#[test]
+fn separate_workspace_uses_saved_root_without_switching_or_copying_drafts() {
+    let (f, mut app, ws, _) = setup();
+    let before = tree_bytes(&f.repo);
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::CreateSeparateWorkspace {
+                workspace: ws.clone(),
+                name: " ".into()
+            }
+        )
+        .is_err());
+    app.request(
+        app.epoch(),
+        Request::CreateSeparateWorkspace {
+            workspace: ws.clone(),
+            name: "Separate test".into(),
+        },
+    )
+    .unwrap();
+    let Data::Workspaces(saved) = app
+        .request(app.epoch(), Request::Workspaces {})
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(saved.active.as_deref(), Some(ws.as_str()));
+    assert_eq!(saved.workspaces.len(), 2);
+    assert_eq!(saved.workspaces[0].root, saved.workspaces[1].root);
+    let separate = saved
+        .workspaces
+        .iter()
+        .find(|saved| saved.id.0 != ws)
+        .unwrap();
+    assert_eq!(separate.name, "Separate test");
+    let separate_id = separate.id.0.clone();
+    app.request(
+        app.epoch(),
+        Request::Activate {
+            workspace: separate_id.clone(),
+        },
+    )
+    .unwrap();
+    let Data::State(saved) = app
+        .request(
+            app.epoch(),
+            Request::LoadState {
+                workspace: separate_id,
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert!(saved.drafts.is_empty());
+    assert_eq!(tree_bytes(&f.repo), before);
+}
+
+#[test]
+fn ignore_untracked_preserves_content_and_ignores_only_the_literal_root_path() {
+    let (f, mut app, ws, wt) = setup();
+    fs::create_dir(f.repo.join("nested")).unwrap();
+    let name = "#local [1]*?.txt ";
+    fs::write(f.repo.join(name), b"keep this file").unwrap();
+    fs::write(f.repo.join("nested").join(name), b"nested remains visible").unwrap();
+    fs::write(f.repo.join("#local 1other.txt"), b"not a wildcard match").unwrap();
+    let existing = b"# existing comment\r\n/cache/";
+    fs::write(f.repo.join(".gitignore"), existing).unwrap();
+    let index = f.git(&["ls-files", "--stage"]);
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let request = Request::IgnoreUntracked {
+        workspace: ws.clone(),
+        worktree: wt.clone(),
+        path: NativePath::Utf8(name.into()),
+    };
+    let Data::Refreshed(updated) = app.request(app.epoch(), request.clone()).unwrap().data else {
+        panic!()
+    };
+    assert!(updated
+        .status
+        .unwrap()
+        .changes
+        .iter()
+        .all(|change| change.path != NativePath::Utf8(name.into())));
+    assert_eq!(fs::read(f.repo.join(name)).unwrap(), b"keep this file");
+    let contents = fs::read(f.repo.join(".gitignore")).unwrap();
+    assert!(contents.starts_with(existing));
+    assert!(contents.ends_with(b"\r\n/\\#local\\ \\[1\\]\\*\\?.txt\\ \r\n"));
+    assert!(f.git_output(&["check-ignore", "--", name]).status.success());
+    assert!(!f
+        .git_output(&["check-ignore", "--", &format!("nested/{name}")])
+        .status
+        .success());
+    assert!(!f
+        .git_output(&["check-ignore", "--", "#local 1other.txt"])
+        .status
+        .success());
+    assert_eq!(f.git(&["ls-files", "--stage"]), index);
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
+    assert!(app.request(app.epoch(), request).is_err());
+    assert_eq!(fs::read(f.repo.join(".gitignore")).unwrap(), contents);
+}
+
+#[test]
+fn ignore_untracked_creates_gitignore_and_rejects_tracked_or_unsafe_paths() {
+    let (f, mut app, ws, wt) = setup();
+    for path in ["file.txt", "../outside", ".git/config", "missing.txt"] {
+        assert!(app
+            .request(
+                app.epoch(),
+                Request::IgnoreUntracked {
+                    workspace: ws.clone(),
+                    worktree: wt.clone(),
+                    path: NativePath::Utf8(path.into())
+                }
+            )
+            .is_err());
+        assert!(!f.repo.join(".gitignore").exists());
+    }
+    fs::write(f.repo.join("local.log"), b"local").unwrap();
+    app.request(
+        app.epoch(),
+        Request::IgnoreUntracked {
+            workspace: ws,
+            worktree: wt,
+            path: NativePath::Utf8("local.log".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(f.repo.join(".gitignore")).unwrap(),
+        b"/local.log\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ignore_untracked_refuses_symlink_and_hard_link_gitignore() {
+    use std::os::unix::fs::symlink;
+    let (f, mut app, ws, wt) = setup();
+    let outside = f.root.join("outside-ignore");
+    fs::write(&outside, b"untouched\n").unwrap();
+    fs::write(f.repo.join("local.log"), b"local").unwrap();
+    symlink(&outside, f.repo.join(".gitignore")).unwrap();
+    let request = Request::IgnoreUntracked {
+        workspace: ws,
+        worktree: wt,
+        path: NativePath::Utf8("local.log".into()),
+    };
+    assert!(app.request(app.epoch(), request.clone()).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"untouched\n");
+    fs::remove_file(f.repo.join(".gitignore")).unwrap();
+    fs::hard_link(&outside, f.repo.join(".gitignore")).unwrap();
+    assert!(app.request(app.epoch(), request).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"untouched\n");
+}
+
+fn ignore_request(app: &mut Application, request: Request) -> Data {
+    app.request(app.epoch(), request).unwrap().data
+}
+#[test]
+fn ignored_files_lists_filters_and_unignores_exact_rules_without_deleting_files() {
+    let (f, mut app, ws, wt) = setup();
+    fs::write(f.repo.join("local.log"), b"keep").unwrap();
+    ignore_request(
+        &mut app,
+        Request::IgnoreUntracked {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+            path: NativePath::Utf8("local.log".into()),
+        },
+    );
+    let Data::IgnoredFiles(page) = ignore_request(
+        &mut app,
+        Request::IgnoredFiles {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+            cursor: None,
+            filter: "local".into(),
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(page.paths, vec![NativePath::Utf8("local.log".into())]);
+    assert!(page.complete);
+    let Data::GitignoreDocument(doc) = ignore_request(
+        &mut app,
+        Request::ReadGitignore {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(doc.content, "/local.log\n");
+    let Data::Refreshed(updated) = ignore_request(
+        &mut app,
+        Request::UnignorePath {
+            workspace: ws,
+            worktree: wt,
+            path: NativePath::Utf8("local.log".into()),
+        },
+    ) else {
+        panic!()
+    };
+    assert!(updated
+        .status
+        .unwrap()
+        .changes
+        .iter()
+        .any(|change| change.path == NativePath::Utf8("local.log".into()) && change.index == '?'));
+    assert_eq!(fs::read(f.repo.join("local.log")).unwrap(), b"keep");
+    assert_eq!(fs::read(f.repo.join(".gitignore")).unwrap(), b"");
+}
+#[test]
+fn unignore_broad_patterns_and_ignored_parent_directories_preserves_other_exclusions() {
+    let (f, mut app, ws, wt) = setup();
+    fs::create_dir_all(f.repo.join("build/deep")).unwrap();
+    for path in [
+        "a.log",
+        "b.log",
+        "build/deep/keep.txt",
+        "build/deep/other.txt",
+        "build/other.txt",
+    ] {
+        fs::write(f.repo.join(path), b"keep").unwrap();
+    }
+    fs::write(f.repo.join(".gitignore"), b"# user rules\n*.log\nbuild/\n").unwrap();
+    for path in ["a.log", "build/deep/keep.txt"] {
+        ignore_request(
+            &mut app,
+            Request::UnignorePath {
+                workspace: ws.clone(),
+                worktree: wt.clone(),
+                path: NativePath::Utf8(path.into()),
+            },
+        );
+        assert!(!f.git_output(&["check-ignore", "--", path]).status.success());
+    }
+    for path in ["b.log", "build/deep/other.txt", "build/other.txt"] {
+        assert!(
+            f.git_output(&["check-ignore", "--", path]).status.success(),
+            "{path}"
+        );
+    }
+    assert!(fs::read(f.repo.join(".gitignore"))
+        .unwrap()
+        .starts_with(b"# user rules\n*.log\nbuild/\n"));
+}
+#[test]
+fn unignore_nested_rules_and_repository_exclude_rules() {
+    let (f, mut app, ws, wt) = setup();
+    fs::create_dir(f.repo.join("nested")).unwrap();
+    fs::write(f.repo.join("nested/.gitignore"), b"*.tmp\n").unwrap();
+    fs::write(f.repo.join("nested/one.tmp"), b"one").unwrap();
+    fs::write(f.repo.join("nested/two.tmp"), b"two").unwrap();
+    fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    fs::write(f.repo.join(".git/info/exclude"), b"*.cache\n").unwrap();
+    fs::write(f.repo.join("local.cache"), b"local").unwrap();
+    for path in ["nested/one.tmp", "local.cache"] {
+        ignore_request(
+            &mut app,
+            Request::UnignorePath {
+                workspace: ws.clone(),
+                worktree: wt.clone(),
+                path: NativePath::Utf8(path.into()),
+            },
+        );
+        assert!(!f.git_output(&["check-ignore", "--", path]).status.success());
+    }
+    assert!(f
+        .git_output(&["check-ignore", "--", "nested/two.tmp"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read(f.repo.join(".git/info/exclude")).unwrap(),
+        b"*.cache\n"
+    );
+    assert_eq!(
+        fs::read(f.repo.join("nested/.gitignore")).unwrap(),
+        b"*.tmp\n!/one.tmp\n"
+    );
+}
+#[test]
+fn gitignore_editor_saves_atomically_preserves_crlf_and_refuses_stale_documents() {
+    let (f, mut app, ws, wt) = setup();
+    fs::write(f.repo.join(".gitignore"), b"# existing\r\n*.log\r\n").unwrap();
+    let Data::GitignoreDocument(doc) = ignore_request(
+        &mut app,
+        Request::ReadGitignore {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+        },
+    ) else {
+        panic!()
+    };
+    let index = f.git(&["ls-files", "--stage"]);
+    ignore_request(
+        &mut app,
+        Request::SaveGitignore {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+            content: "# edited\n*.tmp\n".into(),
+            fingerprint: doc.fingerprint.clone(),
+        },
+    );
+    assert_eq!(
+        fs::read(f.repo.join(".gitignore")).unwrap(),
+        b"# edited\r\n*.tmp\r\n"
+    );
+    assert_eq!(f.git(&["ls-files", "--stage"]), index);
+    fs::write(f.repo.join(".gitignore"), b"# external change\n").unwrap();
+    let error = app
+        .request(
+            app.epoch(),
+            Request::SaveGitignore {
+                workspace: ws,
+                worktree: wt,
+                content: "overwrite".into(),
+                fingerprint: doc.fingerprint,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::ConcurrentChange);
+    assert_eq!(
+        fs::read(f.repo.join(".gitignore")).unwrap(),
+        b"# external change\n"
+    );
+    assert!(!fs::read_dir(&f.repo).unwrap().any(|entry| entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".commit-command-gitignore-")));
+}
+#[test]
+fn gitignore_editor_creates_a_missing_file_and_ignored_listing_paginates() {
+    let (f, mut app, ws, wt) = setup();
+    let Data::GitignoreDocument(doc) = ignore_request(
+        &mut app,
+        Request::ReadGitignore {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+        },
+    ) else {
+        panic!()
+    };
+    assert!(!doc.exists);
+    ignore_request(
+        &mut app,
+        Request::SaveGitignore {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+            content: "*.log\n".into(),
+            fingerprint: doc.fingerprint,
+        },
+    );
+    for index in 0..205 {
+        fs::write(f.repo.join(format!("local-{index:03}.log")), b"local").unwrap();
+    }
+    let Data::IgnoredFiles(first) = ignore_request(
+        &mut app,
+        Request::IgnoredFiles {
+            workspace: ws.clone(),
+            worktree: wt.clone(),
+            cursor: None,
+            filter: String::new(),
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(first.paths.len(), 200);
+    assert!(!first.complete);
+    let Data::IgnoredFiles(last) = ignore_request(
+        &mut app,
+        Request::IgnoredFiles {
+            workspace: ws,
+            worktree: wt,
+            cursor: first.next,
+            filter: String::new(),
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(last.paths.len(), 5);
+    assert!(last.complete);
+}
+
+#[test]
+fn unignore_treats_globs_and_pathspec_characters_as_literal_names() {
+    let (f, mut app, ws, wt) = setup();
+    for name in ["#file [1]*?.log", ":(glob)*.tmp"] {
+        fs::write(f.repo.join(name), b"literal").unwrap();
+        ignore_request(
+            &mut app,
+            Request::IgnoreUntracked {
+                workspace: ws.clone(),
+                worktree: wt.clone(),
+                path: NativePath::Utf8(name.into()),
+            },
+        );
+        ignore_request(
+            &mut app,
+            Request::UnignorePath {
+                workspace: ws.clone(),
+                worktree: wt.clone(),
+                path: NativePath::Utf8(name.into()),
+            },
+        );
+        assert_eq!(fs::read(f.repo.join(name)).unwrap(), b"literal");
+    }
+}
+
+#[test]
+fn repository_view_migrates_legacy_tabs_and_persists_one_shared_selection() {
+    let (f, mut app, ws, wt) = setup();
+    let mut legacy = DesktopState {
+        active_tab: Some(wt.clone()),
+        ..DesktopState::default()
+    };
+    legacy.tabs = vec![
+        RepositoryTab {
+            worktree: "other".into(),
+            view: "changes".into(),
+            ..RepositoryTab::default()
+        },
+        RepositoryTab {
+            worktree: wt.clone(),
+            view: "history".into(),
+            ..RepositoryTab::default()
+        },
+    ];
+    let mut raw = serde_json::to_value(&legacy).unwrap();
+    raw.as_object_mut().unwrap().remove("repository_view");
+    let db = rusqlite::Connection::open(f.root.join("state/state.db")).unwrap();
+    db.execute(
+        "INSERT OR REPLACE INTO desktop_state(workspace_id,payload) VALUES(?1,?2)",
+        rusqlite::params![ws, raw.to_string()],
+    )
+    .unwrap();
+    let Data::State(mut shared) = app
+        .request(
+            app.epoch(),
+            Request::LoadState {
+                workspace: ws.clone(),
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(shared.repository_view.as_deref(), Some("history"));
+    assert!(shared.tabs.iter().all(|tab| tab.view == "history"));
+    shared.repository_view = Some("remotes".into());
+    app.request(
+        app.epoch(),
+        Request::SaveState {
+            workspace: ws.clone(),
+            state: shared.clone(),
+        },
+    )
+    .unwrap();
+    drop(app);
+    let mut app = Application::open(&f.root.join("state"), fixture_options(&f)).unwrap();
+    let Data::State(mut restored) = app
+        .request(
+            app.epoch(),
+            Request::LoadState {
+                workspace: ws.clone(),
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(restored.repository_view.as_deref(), Some("remotes"));
+    assert!(restored.tabs.iter().all(|tab| tab.view == "remotes"));
+    restored.tabs.clear();
+    restored.active_tab = None;
+    app.save_presentation(app.epoch(), &ws, &restored, &BulkComposerState::default())
+        .unwrap();
+    let Data::State(mut empty) = app
+        .request(
+            app.epoch(),
+            Request::LoadState {
+                workspace: ws.clone(),
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    assert_eq!(empty.repository_view.as_deref(), Some("remotes"));
+    empty.repository_view = Some("invalid".into());
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::SaveState {
+                workspace: ws,
+                state: empty
+            }
+        )
+        .is_err());
 }

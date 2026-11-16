@@ -1,36 +1,43 @@
+import { RefreshingOverlay } from "./RefreshingOverlay";
+import { AiCommitFill } from "./AiCommitFill";
 import { useOperationReview } from "./OperationReview";
 import { CommitMessageEditor } from "./CommitMessageEditor";
+import { FileStatus } from "./FileStatus";
+import { FinderLink } from "./FinderLink";
+import { BulkResults } from "./BulkResults";
 import {
   useCallback,
   useEffect,
+  useId,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { value, type Bridge } from "../services/bridge";
-import type { BatchSelection } from "../services/request.generated";
+import { value, type Bridge, type BulkProgress } from "../services/bridge";
 import type {
   BatchPage,
+  BatchConfiguration,
+  BatchReview,
   StoredWorktree,
   BulkComposerState,
+  NativePath,
 } from "../services/response.generated";
-import { publicationStatus } from "../services/publication";
 import { pathText, repoName } from "../stores/model";
-
-type Configuration = Pick<
-  BatchSelection,
-  "mode" | "excluded" | "hooks" | "signing"
->;
-const defaults: Configuration = {
-  mode: "review_all",
-  excluded: [],
-  hooks: "execute",
-  signing: "configured",
-};
+import { pathKey } from "../stores/changeSelection";
+import {
+  bulkDefaults,
+  bulkFiles,
+  bulkReadiness,
+  included,
+  messageSource,
+  validBulkExclusion,
+} from "./bulkModel";
 
 export function BulkCommit({
   bridge,
   workspace,
+  workspaceName,
   entries,
   selected,
   drafts,
@@ -42,10 +49,14 @@ export function BulkCommit({
   busy,
   act,
   revision,
+  onRefresh,
+  onOpenChanges,
+  onRecovery,
 }: {
   revision?: number;
   bridge: Bridge;
   workspace: string;
+  workspaceName?: string;
   entries: StoredWorktree[];
   selected: string[];
   drafts: Record<string, string>;
@@ -56,365 +67,1116 @@ export function BulkCommit({
   enabled: boolean;
   busy: boolean;
   act: (action: () => Promise<void>) => Promise<void>;
+  onRefresh?: () => Promise<void>;
+  onOpenChanges?: (id: string) => void;
+  onRecovery?: () => void;
 }) {
-  const { review, reviewDialog } = useOperationReview(bridge, workspace);
-  const shared = composer.message;
-  const configuration = composer.configurations;
+  const { review, reviewDialog, reviewing } = useOperationReview(
+    bridge,
+    workspace,
+  );
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+
+  const chooserTitle = useId();
+  const [search, setSearch] = useState("");
+  const [aiWorktree, setAiWorktree] = useState("");
+  const latestMessages = useRef({ drafts, composer });
+  useEffect(() => {
+    latestMessages.current = { drafts, composer };
+  }, [drafts, composer]);
   const [additionalPaths, setAdditionalPaths] = useState<
     Record<string, string>
   >({});
+  const [pathErrors, setPathErrors] = useState<Record<string, string>>({});
   const [results, setResults] = useState<BatchPage | null>(null);
-  const chosen = selected.map((id) => entries.find((e) => e.id === id));
+  const [resultsError, setResultsError] = useState("");
+  const [loadingResults, setLoadingResults] = useState(true);
+  const readGeneration = useRef(0);
+  const live = useRef(true);
+  const resultsOwner = useRef(Symbol("bulk results"));
+  const [executing, setExecuting] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [executionError, setExecutionError] = useState("");
+  const executionOwner = useRef(Symbol("bulk execution"));
+  const activeBatch = useRef<string | null>(null);
+  const [plan, setPlan] = useState<BatchReview | null>(null);
+  const [progress, setProgress] = useState<BulkProgress | null>(null);
+  const chooserNotice = useId();
+  const configuration = (id: string) =>
+    composer.configurations[id] ?? bulkDefaults;
+  const effective = (id: string) =>
+    messageSource(configuration(id), drafts[id] ?? "") === "shared"
+      ? composer.message
+      : (drafts[id] ?? "");
+  const chooserEntries = [
+    ...entries.map((entry) => ({ id: entry.id, entry })),
+    ...selected
+      .filter((id) => !entries.some((entry) => entry.id === id))
+      .map((id) => ({ id, entry: undefined })),
+  ]
+    .filter(({ id, entry }) =>
+      `${entry ? repoName(entry) : "Unavailable repository"} ${entry ? pathText(entry.metadata.root) : id}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+    )
+    .sort((a, b) =>
+      (a.entry ? repoName(a.entry) : a.id).localeCompare(
+        b.entry ? repoName(b.entry) : b.id,
+      ),
+    );
+  const chosen = selected.map((id) => {
+    const entry = entries.find((e) => e.id === id);
+    const config = configuration(id);
+    return {
+      id,
+      entry,
+      config,
+      readiness: bulkReadiness(entry, config, effective(id), entries),
+    };
+  });
+  const changedRepositories = entries.filter(
+    (entry) =>
+      entry.availability === "available" &&
+      entry.status &&
+      entry.status.changes.length > 0,
+  ).length;
+  const uncheckedRepositories = entries.filter(
+    (entry) =>
+      entry.availability !== "available" || !entry.status || !!entry.issue,
+  ).length;
+  const aiEntry =
+    chosen.find(({ id, entry }) => id === aiWorktree && entry)?.entry ??
+    chosen.find(({ entry }) => entry)?.entry;
+  const aiPaths = (entry: StoredWorktree, config: BatchConfiguration) =>
+    bulkFiles(entry, config, entries)
+      .filter((file) => included(file.paths, config))
+      .map(({ path, source }) => ({ path, source }));
+  function beginAiUpdate(id?: string) {
+    let expected = id
+      ? (latestMessages.current.drafts[id] ?? "")
+      : latestMessages.current.composer.message;
+    return (message: string) => {
+      const current = id
+        ? (latestMessages.current.drafts[id] ?? "")
+        : latestMessages.current.composer.message;
+      if (!live.current || current !== expected) return false;
+      expected = message;
+      if (id) setDraft(id, message);
+      else setComposer((current) => ({ ...current, message }));
+      return true;
+    };
+  }
+  const ready = chosen.filter((row) => row.readiness.ready).length;
   const valid =
-    chosen.length > 0 &&
-    chosen.length <= 20 &&
-    chosen.every((entry) => entry && (drafts[entry.id] || shared).trim());
-  function change(id: string, update: Partial<Configuration>) {
+    selected.length > 0 && selected.length <= 20 && ready === selected.length;
+  const locked = busy || executing || refreshing;
+  const overrides = chosen.filter(
+    ({ id }) =>
+      messageSource(configuration(id), drafts[id] ?? "") === "repository",
+  );
+  function change(id: string, update: Partial<BatchConfiguration>) {
     setComposer((current) => ({
       ...current,
       configurations: {
         ...current.configurations,
-        [id]: { ...(current.configurations[id] ?? defaults), ...update },
+        [id]: { ...(current.configurations[id] ?? bulkDefaults), ...update },
       },
     }));
   }
-  const readPage = useCallback(
-    async (offset = 0) =>
-      value(
-        await bridge.request({ kind: "batches", workspace, offset }),
-        "batches",
-      ),
+  const refresh = useCallback(
+    async (offset = 0) => {
+      const generation = ++readGeneration.current;
+      setLoadingResults(true);
+      setResultsError("");
+      try {
+        const page = value(
+          await bridge.request(
+            { kind: "batches", workspace, offset },
+            resultsOwner.current,
+          ),
+          "batches",
+        );
+        if (live.current && generation === readGeneration.current)
+          setResults((current) =>
+            offset && current
+              ? { items: [...current.items, ...page.items], next: page.next }
+              : page,
+          );
+      } catch (e) {
+        if (live.current && generation === readGeneration.current)
+          setResultsError(String(e));
+      } finally {
+        if (live.current && generation === readGeneration.current)
+          setLoadingResults(false);
+      }
+    },
     [bridge, workspace],
   );
   useEffect(() => {
-    if (revision == null) return;
-    let live = true;
-    void act(async () => {
-      const page = await readPage();
-      if (live) setResults(page);
+    live.current = true;
+    const owner = resultsOwner.current;
+    return () => {
+      live.current = false;
+      activeBatch.current = null;
+      void bridge.cancel(owner).catch(() => undefined);
+    };
+  }, [bridge]);
+  useEffect(() => {
+    let current = true;
+    void Promise.resolve().then(() => {
+      if (current) void refresh();
     });
     return () => {
-      live = false;
+      current = false;
     };
-  }, [revision, readPage, act]);
-  async function refresh(offset = 0) {
-    const page = await readPage(offset);
-    setResults((current) =>
-      offset && current
-        ? { items: [...current.items, ...page.items], next: page.next }
-        : page,
-    );
-  }
+  }, [refresh, revision]);
+  useEffect(() => {
+    if (!bridge.onBulkProgress) return;
+    let subscribed = true;
+    let remove: (() => void) | undefined;
+    void bridge
+      .onBulkProgress((event) => {
+        if (
+          subscribed &&
+          event.view.record.workspace === workspace &&
+          event.view.record.id === activeBatch.current
+        )
+          setProgress(event);
+      })
+      .then((unsubscribe) => {
+        if (subscribed) remove = unsubscribe;
+        else unsubscribe();
+      })
+      .catch(
+        (e) =>
+          subscribed &&
+          setExecutionError(
+            `Live progress unavailable: ${String(e)}. Final results will still be recorded.`,
+          ),
+      );
+    return () => {
+      subscribed = false;
+      remove?.();
+    };
+  }, [bridge, workspace]);
+  const recordedLatest = results?.items.find(
+    (item) => item.record.id === plan?.id,
+  );
+  const latest =
+    plan &&
+    (executing
+      ? (progress?.view ?? recordedLatest)
+      : (recordedLatest ?? progress?.view));
+  const retrySelection = (ids: string[]) => {
+    setSelected(ids);
+    document.querySelector<HTMLElement>(".bulk-selection-summary")?.focus();
+  };
   return (
     <section className="bulk-commit">
-      <div className="page-title">
+      <header className="activity-header">
         <div>
           <h1>Bulk Commit</h1>
-          <p>
-            Only explicitly selected worktrees participate. Commits run
-            sequentially and stop on first failure; completed commits are
-            preserved.
+          {workspaceName && <strong>{workspaceName}</strong>}
+          <p className="muted">
+            Prepare and review local commits across selected repositories.
           </p>
         </div>
-        <button disabled={busy} onClick={() => void act(() => refresh())}>
-          Refresh batch results
+        <button
+          type="button"
+          disabled={locked}
+          onClick={() => {
+            setRefreshError("");
+            setRefreshing(true);
+            void act(async () => {
+              try {
+                await onRefresh?.();
+                await refresh();
+              } catch (error) {
+                if (live.current)
+                  setRefreshError(
+                    `Could not refresh local status: ${String(error)}`,
+                  );
+              } finally {
+                if (live.current) setRefreshing(false);
+              }
+            });
+          }}
+        >
+          Refresh local status
         </button>
-      </div>
+      </header>
+      <RefreshingOverlay
+        open={
+          !reviewing &&
+          (refreshing || preparing || executing || loadingResults || busy)
+        }
+        label={
+          refreshing
+            ? "Refreshing local status"
+            : executing
+              ? "Committing repositories"
+              : preparing
+                ? "Preparing commit review"
+                : loadingResults
+                  ? "Loading batch results"
+                  : "Working"
+        }
+        message={
+          refreshing
+            ? "Refreshing…"
+            : executing
+              ? cancelling
+                ? "Cancelling remaining work…"
+                : "Committing repositories…"
+              : preparing
+                ? "Preparing commit review…"
+                : loadingResults
+                  ? "Loading batch results…"
+                  : "Working…"
+        }
+      >
+        <button
+          type="button"
+          disabled={cancelling}
+          onClick={() => {
+            setCancelling(true);
+            void bridge
+              .cancel(
+                executing
+                  ? executionOwner.current
+                  : loadingResults
+                    ? resultsOwner.current
+                    : undefined,
+              )
+              .catch((error) => setExecutionError(String(error)))
+              .finally(() => {
+                if (live.current) setCancelling(false);
+              });
+          }}
+        >
+          Cancel current operation
+        </button>
+      </RefreshingOverlay>
+      {refreshError && <p role="alert">{refreshError}</p>}
+      <section
+        className={`bulk-workspace-health ${changedRepositories > 0 ? "changed" : uncheckedRepositories > 0 || !entries.length ? "unknown" : "clean"}`}
+        role="status"
+        aria-label="Workspace commit status"
+      >
+        <h2>
+          {changedRepositories > 0
+            ? `${changedRepositories} ${changedRepositories === 1 ? "repository has" : "repositories have"} uncommitted changes`
+            : uncheckedRepositories > 0
+              ? "Some repositories still need to be checked"
+              : entries.length
+                ? "All repositories are clean — nothing to commit"
+                : "No repositories in this workspace"}
+        </h2>
+        {uncheckedRepositories > 0 && (
+          <p>
+            {uncheckedRepositories} repositories are unavailable or unchecked.
+            Refresh local status to check again.
+          </p>
+        )}
+      </section>
       {reviewDialog}
       {!enabled && (
-        <p role="status">Bulk Commit requires a write-enabled desktop build.</p>
-      )}
-      <p>
-        Selected submodules run before their selected parents. After a child
-        commit, prepare a fresh review for the parent's changed gitlink. Nested
-        independent repositories are never selected implicitly.
-      </p>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!valid || busy || !enabled) return;
-          void act(async () => {
-            await review({
-              kind: "review_batch",
-              workspace,
-              selections: chosen.flatMap((entry) =>
-                entry
-                  ? [
-                      {
-                        worktree: entry.id,
-                        message: drafts[entry.id] || shared,
-                        ...(configuration[entry.id] ?? defaults),
-                      },
-                    ]
-                  : [],
-              ),
-            });
-            await refresh();
-          });
-        }}
-      >
-        <CommitMessageEditor
-          layoutKey="bulk"
-          label="Shared commit message"
-          value={shared}
-          disabled={busy}
-          onChange={(message) =>
-            setComposer((current) => ({ ...current, message }))
-          }
-        />
-        <p>
-          {selected.length} explicitly selected · maximum 20 per review. A
-          nonempty repository draft overrides the shared message.
+        <p role="status">
+          Committing is unavailable in this desktop build. You can still prepare
+          messages and selections.
         </p>
-        {chosen.map((entry, index) => {
-          if (!entry)
-            return (
-              <p role="alert" key={selected[index]}>
-                Selected worktree unavailable: {selected[index]}. Return to
-                Overview to update selection.
+      )}
+      <section
+        className="bulk-selection-summary"
+        tabIndex={-1}
+        aria-label="Selected repositories"
+      >
+        <div className="section-title">
+          <h2>Repositories</h2>
+        </div>
+        <section
+          className="bulk-repository-picker"
+          aria-label="Choose repositories to commit"
+        >
+          <p>
+            {selected.length} selected · Maximum 20. Selection also updates
+            Overview.
+          </p>
+          <label htmlFor={`${chooserTitle}-search`}>Find a repository</label>
+          <div className="bulk-search-field">
+            <input
+              ref={searchInput}
+              id={`${chooserTitle}-search`}
+              aria-label="Find a repository"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button
+              type="button"
+              aria-label="Clear repository search"
+              title="Clear search"
+              disabled={!search}
+              onClick={() => {
+                setSearch("");
+                searchInput.current?.focus();
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <button
+            type="button"
+            className="bulk-clear-selection"
+            disabled={locked || !selected.length}
+            onClick={() => setSelected([])}
+          >
+            Clear selection
+          </button>
+          <div className="bulk-chooser-list">
+            {chooserEntries.map(({ id, entry }) => {
+              const readiness = bulkReadiness(
+                entry,
+                configuration(id),
+                effective(id),
+                entries,
+              );
+              const name = entry ? repoName(entry) : "Unavailable repository";
+              return (
+                <div
+                  className={`bulk-chooser-row${selected.includes(id) ? " selected" : ""}`}
+                  key={id}
+                >
+                  <button
+                    type="button"
+                    className="bulk-repository-select"
+                    title={entry ? pathText(entry.metadata.root) : id}
+                    aria-label={`Select ${entry ? name : `unavailable repository ${id}`}`}
+                    aria-pressed={selected.includes(id)}
+                    disabled={
+                      locked ||
+                      (!selected.includes(id) && selected.length >= 20)
+                    }
+                    onClick={() =>
+                      setSelected(
+                        selected.includes(id)
+                          ? selected.filter((value) => value !== id)
+                          : [...selected, id],
+                      )
+                    }
+                  />
+                  <div className="bulk-card-heading">
+                    <strong>{name}</strong>
+                    {selected.includes(id) && (
+                      <span
+                        className={`badge ${readiness.ready ? "success" : "warning"}`}
+                      >
+                        {readiness.label}
+                      </span>
+                    )}
+                  </div>
+                  <small className="bulk-card-branch">
+                    {entry?.status?.detached
+                      ? "Detached HEAD"
+                      : (entry?.status?.branch?.replace(/^refs\/heads\//, "") ??
+                        "Branch not checked")}
+                  </small>
+                  {entry?.status && (
+                    <small className="bulk-card-counts">
+                      {entry.status.counts.staged} staged ·{" "}
+                      {entry.status.counts.unstaged} unstaged ·{" "}
+                      {entry.status.counts.untracked} untracked
+                    </small>
+                  )}
+                  <span
+                    className={`bulk-change-count ${entry?.availability !== "available" || !entry.status ? "unknown" : entry.status.changes.length === 0 ? "clean" : "changed"}`}
+                  >
+                    {entry?.availability === "available"
+                      ? entry.status
+                        ? `${entry.status.changes.length} changed ${entry.status.changes.length === 1 ? "file" : "files"}`
+                        : "Not checked"
+                      : "Status unavailable"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {entries.length > 0 && !chooserEntries.length && (
+            <p>No repositories match this search.</p>
+          )}
+          {!entries.length && (
+            <p>
+              No repositories are available. Refresh local status or return to
+              Overview.
+            </p>
+          )}
+        </section>
+        {selected.length === 0 ? (
+          <div className="bulk-empty-selection" role="status">
+            <h3>
+              {changedRepositories === 0 &&
+              uncheckedRepositories === 0 &&
+              entries.length > 0
+                ? "Nothing to commit"
+                : "No repositories selected"}
+            </h3>
+            <strong>0 repositories selected for commit</strong>
+            <p>
+              {changedRepositories > 0
+                ? "Choose repositories to prepare a commit."
+                : uncheckedRepositories > 0
+                  ? "No changes found in checked repositories. Refresh local status to check unavailable or unchecked repositories."
+                  : entries.length > 0
+                    ? "All checked repositories have 0 changed files. No commits are needed."
+                    : "No repositories are available in this workspace."}
+            </p>
+            {changedRepositories > 0 && uncheckedRepositories > 0 && (
+              <p>
+                {uncheckedRepositories} repositories are unavailable or have not
+                been checked.
               </p>
-            );
-          const config = configuration[entry.id] ?? defaults;
-          const paths = new Map(
-            (entry.status?.changes ?? [])
-              .flatMap((c) => [
-                c.path,
-                ...(c.original_path ? [c.original_path] : []),
-              ])
-              .concat(config.excluded)
-              .map((p) => [JSON.stringify(p), p]),
-          );
-          const additional = additionalPaths[entry.id] ?? "";
-          const addExclusion = () => {
-            if (!additional) return;
-            const path: BatchSelection["excluded"][number] = {
-              encoding: "utf8",
-              value: additional,
-            };
-            if (
-              !config.excluded.some(
-                (p) => JSON.stringify(p) === JSON.stringify(path),
+            )}
+          </div>
+        ) : (
+          <p role="status">
+            {selected.length} selected · {ready} ready ·{" "}
+            {selected.length - ready} need attention
+          </p>
+        )}
+        <p id={chooserNotice} className="muted">
+          Up to 20 repositories per review. Readiness is based on the last local
+          check; the review checks fresh content.
+        </p>
+        {selected.length > 20 && (
+          <p role="alert">
+            Remove {selected.length - 20} repositories to prepare a review.
+          </p>
+        )}
+      </section>
+      {selected.length > 0 && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!valid || locked || !enabled) return;
+            setExecutionError("");
+            setPreparing(true);
+            void act(async () => {
+              try {
+                const result = await review(
+                  {
+                    kind: "review_batch",
+                    workspace,
+                    selections: chosen.map(({ id, config }) => ({
+                      worktree: id,
+                      message: effective(id),
+                      mode: config.mode,
+                      excluded: config.excluded,
+                      hooks: config.hooks,
+                      signing: config.signing,
+                    })),
+                  },
+                  {
+                    owner: executionOwner.current,
+                    onExecuting: (display) => {
+                      if (display.bulk) {
+                        activeBatch.current = display.bulk.id;
+                        setPlan(display.bulk);
+                        setProgress(null);
+                        setExecuting(true);
+                      }
+                    },
+                  },
+                );
+                const outcome = result?.outcome;
+                if (
+                  live.current &&
+                  outcome &&
+                  typeof outcome === "object" &&
+                  "record" in outcome &&
+                  outcome.record &&
+                  typeof outcome.record === "object" &&
+                  "phase" in outcome.record &&
+                  outcome.record.phase === "complete"
+                )
+                  setSelected([]);
+              } catch (e) {
+                if (live.current) setExecutionError(String(e));
+              } finally {
+                if (live.current) {
+                  setPreparing(false);
+                  setExecuting(false);
+                  setCancelling(false);
+                  await refresh();
+                }
+              }
+            });
+          }}
+        >
+          <CommitMessageEditor
+            layoutKey="bulk"
+            label="Shared commit message"
+            actions={
+              aiEntry && (
+                <div className="bulk-shared-ai">
+                  {chosen.length > 1 && (
+                    <label>
+                      AI context repository
+                      <select
+                        aria-label="AI context repository"
+                        value={aiEntry.id}
+                        disabled={locked}
+                        onChange={(event) => setAiWorktree(event.target.value)}
+                      >
+                        {chosen
+                          .filter(({ entry }) => entry)
+                          .map(({ id, entry }) => (
+                            <option key={id} value={id}>
+                              {repoName(entry!)}
+                            </option>
+                          ))}
+                      </select>
+                      <small>
+                        The shared message is generated from this repository’s
+                        included files.
+                      </small>
+                    </label>
+                  )}
+                  <AiCommitFill
+                    key={JSON.stringify([
+                      aiEntry.id,
+                      aiPaths(aiEntry, configuration(aiEntry.id)),
+                    ])}
+                    buttonLabel="AI Assist"
+                    bridge={bridge}
+                    workspace={workspace}
+                    worktree={aiEntry.id}
+                    selected={aiPaths(aiEntry, configuration(aiEntry.id))}
+                    busy={locked}
+                    onUse={(message) =>
+                      setComposer((current) => ({ ...current, message }))
+                    }
+                    beginUpdate={() => beginAiUpdate()}
+                  />
+                </div>
               )
-            )
-              change(entry.id, { excluded: [...config.excluded, path] });
-            setAdditionalPaths((current) => ({ ...current, [entry.id]: "" }));
-          };
-          return (
-            <fieldset key={entry.id} disabled={busy}>
-              <legend>{repoName(entry)}</legend>
-              <p className="path">{pathText(entry.display_path)}</p>
-              <CommitMessageEditor
-                layoutKey="bulk"
-                label={`Message override · ${repoName(entry)}`}
-                rows={3}
-                value={drafts[entry.id] ?? ""}
-                placeholder="Use shared message"
-                onChange={(message) => setDraft(entry.id, message)}
-              />
-              <div className="activity-filters">
+            }
+            hideRepeatedLabel
+            value={composer.message}
+            disabled={locked}
+            placeholder="Used by repositories marked Using shared message"
+            onChange={(message) =>
+              setComposer((current) => ({ ...current, message }))
+            }
+          />
+          <div className="bulk-shared-scope">
+            <p role="status">
+              {chosen.length - overrides.length} of {chosen.length} selected
+              repositories use the shared message.
+            </p>
+            {overrides.length > 0 && (
+              <>
+                <p className="warning">
+                  Separate repository messages:{" "}
+                  {overrides
+                    .map(({ entry, id }) => (entry ? repoName(entry) : id))
+                    .join(", ")}
+                  . These override the shared message.
+                </p>
+                <button
+                  type="button"
+                  disabled={locked || !composer.message.trim()}
+                  onClick={() =>
+                    setComposer((current) => ({
+                      ...current,
+                      configurations: {
+                        ...current.configurations,
+                        ...Object.fromEntries(
+                          selected.map((id) => [
+                            id,
+                            {
+                              ...(current.configurations[id] ?? bulkDefaults),
+                              message_source: "shared" as const,
+                            },
+                          ]),
+                        ),
+                      },
+                    }))
+                  }
+                >
+                  Apply shared message to all
+                </button>
+                <p className="muted">
+                  Individual repository drafts are kept for later use.
+                </p>
+              </>
+            )}
+          </div>
+          {chosen.map(({ id, entry, config, readiness }) => {
+            if (!entry)
+              return (
+                <p role="alert" key={id}>
+                  Repository {id} is unavailable. Remove it above.
+                </p>
+              );
+            const name = repoName(entry);
+            const draft = drafts[id] ?? "";
+            const source = messageSource(config, draft);
+            const files = bulkFiles(entry, config, entries);
+            const includedCount = files.filter((file) =>
+              included(file.paths, config),
+            ).length;
+            const unmatched = config.excluded.filter(
+              (path) =>
+                !files.some((file) =>
+                  file.paths.some((p) => pathKey(p) === pathKey(path)),
+                ),
+            );
+            const dependencies = (entry.status?.index_gitlinks ?? []).flatMap(
+              (link) =>
+                entries
+                  .filter(
+                    (child) =>
+                      selected.includes(child.id) &&
+                      pathText(child.metadata.root) ===
+                        `${pathText(entry.metadata.root)}/${pathText(link.path)}`,
+                  )
+                  .map(repoName),
+            );
+            const updateInclusion = (paths: NativePath[], checked: boolean) => {
+              const keys = new Set(paths.map(pathKey));
+              change(id, {
+                excluded: checked
+                  ? config.excluded.filter((path) => !keys.has(pathKey(path)))
+                  : [
+                      ...config.excluded.filter(
+                        (path) => !keys.has(pathKey(path)),
+                      ),
+                      ...paths,
+                    ],
+              });
+            };
+            const additional = additionalPaths[id] ?? "";
+            const addExclusion = () => {
+              if (!additional) return;
+              if (!validBulkExclusion(additional)) {
+                setPathErrors((current) => ({
+                  ...current,
+                  [id]: "Enter a normalized repository-relative path without .git, backslashes, or parent-directory components.",
+                }));
+                return;
+              }
+              setPathErrors((current) => ({ ...current, [id]: "" }));
+              const path: NativePath = { encoding: "utf8", value: additional };
+              if (!config.excluded.some((p) => pathKey(p) === pathKey(path)))
+                change(id, { excluded: [...config.excluded, path] });
+              setAdditionalPaths((current) => ({ ...current, [id]: "" }));
+            };
+            return (
+              <fieldset className="bulk-repository" key={id} disabled={locked}>
+                <legend>{name}</legend>
+                <FinderLink
+                  bridge={bridge}
+                  workspace={workspace}
+                  worktree={id}
+                  path={entry.metadata.root}
+                />
+                <p className={readiness.ready ? "muted" : "warning"}>
+                  {readiness.label}: {readiness.reason}{" "}
+                  {!readiness.ready && onOpenChanges && (
+                    <button type="button" onClick={() => onOpenChanges(id)}>
+                      Open {name} Changes
+                    </button>
+                  )}
+                </p>
+                <div className="bulk-message-choice">
+                  <strong>
+                    {source === "shared"
+                      ? "Using shared message"
+                      : "Using repository message"}
+                  </strong>
+                  {source === "shared" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!draft) setDraft(id, composer.message);
+                        change(id, { message_source: "repository" });
+                      }}
+                    >
+                      Customize message · {name}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => change(id, { message_source: "shared" })}
+                    >
+                      Use shared message · {name}
+                    </button>
+                  )}
+                </div>
+                {source === "repository" ? (
+                  <>
+                    <p className="muted">
+                      This repository message overrides the shared message.
+                      Switching to shared preserves this draft.
+                    </p>
+                    {config.message_source == null && draft && (
+                      <p className="muted">
+                        Reusing an existing repository draft.
+                      </p>
+                    )}
+                    <CommitMessageEditor
+                      layoutKey="bulk"
+                      label={`Repository message · ${name}`}
+                      actions={
+                        <AiCommitFill
+                          key={JSON.stringify([id, aiPaths(entry, config)])}
+                          buttonLabel="AI Assist"
+                          bridge={bridge}
+                          workspace={workspace}
+                          worktree={id}
+                          selected={aiPaths(entry, config)}
+                          busy={locked}
+                          onUse={(message) => setDraft(id, message)}
+                          beginUpdate={() => beginAiUpdate(id)}
+                        />
+                      }
+                      hideRepeatedLabel
+                      clearable
+                      rows={3}
+                      value={draft}
+                      onChange={(message) => {
+                        change(id, { message_source: "repository" });
+                        setDraft(id, message);
+                      }}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <h3 className="bulk-message-heading">Effective message</h3>
+                    <pre className="bulk-effective-message">
+                      {composer.message ||
+                        "Enter a shared commit message above."}
+                    </pre>
+                    {draft && (
+                      <small>
+                        A repository draft is saved and currently unused.
+                      </small>
+                    )}
+                  </>
+                )}
                 <label>
-                  Content · {repoName(entry)}
+                  Content · {name}
                   <select
                     value={config.mode}
                     onChange={(e) =>
-                      change(entry.id, {
-                        mode: e.target.value as Configuration["mode"],
+                      change(id, {
+                        mode: e.target.value as BatchConfiguration["mode"],
                       })
                     }
                   >
-                    <option value="review_all">
-                      Review all eligible changes
-                    </option>
-                    <option value="index_only">
-                      Index only · preserve partial staging
-                    </option>
+                    <option value="review_all">All eligible changes</option>
+                    <option value="index_only">Staged changes only</option>
                   </select>
                 </label>
-                <label>
-                  Hooks · {repoName(entry)}
-                  <select
-                    value={config.hooks}
-                    onChange={(e) =>
-                      change(entry.id, {
-                        hooks: e.target.value as Configuration["hooks"],
-                      })
-                    }
-                  >
-                    <option value="execute">Execute supported hooks</option>
-                    <option value="bypass_all">
-                      Bypass all · explicit review
-                    </option>
-                  </select>
-                </label>
-                <label>
-                  Signing · {repoName(entry)}
-                  <select
-                    value={config.signing}
-                    onChange={(e) =>
-                      change(entry.id, {
-                        signing: e.target.value as Configuration["signing"],
-                      })
-                    }
-                  >
-                    <option value="configured">
-                      Configured signing policy
-                    </option>
-                    <option value="unsigned">Explicitly unsigned</option>
-                  </select>
-                </label>
-              </div>
-              <button
-                type="button"
-                onClick={() => change(entry.id, { excluded: [] })}
-              >
-                Clear path exclusions · {repoName(entry)}
-              </button>
-              <p>
-                {config.excluded.length} stored exclusions. Clear exclusions if
-                a path is no longer eligible.
-              </p>
-              <details>
-                <summary>
-                  Exclude specific changed paths · {repoName(entry)}
-                </summary>
-                <p>
-                  Core determines eligibility from fresh status. An exclusion
-                  that no longer applies blocks this worktree until reviewed
-                  again.
+                <p className="muted">
+                  {config.mode === "index_only"
+                    ? "Uses staged content and preserves partial staging."
+                    : "Uses working file content when a file has working changes; otherwise uses staged content."}
                 </p>
-                <p>
-                  A changed submodule gitlink may appear only in the fresh bulk
-                  review. Cancel that review to exclude its exact relative path
-                  here. Core checks every exclusion before preparing a new
-                  review.
-                </p>
-                <label>
-                  Additional exclusion · {repoName(entry)}
-                  <input
-                    value={additional}
-                    maxLength={4096}
-                    onChange={(event) =>
-                      setAdditionalPaths((current) => ({
-                        ...current,
-                        [entry.id]: event.target.value,
-                      }))
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        addExclusion();
-                      }
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={!additional}
-                  onClick={addExclusion}
-                >
-                  Add exclusion · {repoName(entry)}
-                </button>
-                {[...paths].map(([key, path]) => (
-                  <label className="bulk-path" key={key}>
-                    <input
-                      type="checkbox"
-                      checked={config.excluded.some(
-                        (p) => JSON.stringify(p) === key,
-                      )}
-                      onChange={(event) =>
-                        change(entry.id, {
-                          excluded: event.target.checked
-                            ? [...config.excluded, path]
-                            : config.excluded.filter(
-                                (p) => JSON.stringify(p) !== key,
-                              ),
-                        })
-                      }
-                    />
-                    Exclude {pathText(path)}
-                  </label>
-                ))}
-              </details>
-            </fieldset>
-          );
-        })}
-        <button className="primary" disabled={!enabled || busy || !valid}>
-          Review bulk commit
-        </button>
-      </form>
-      <h2>Durable batch results</h2>
-      <p>
-        Results refresh after native operations finish. Closing a review or
-        restarting never resumes a batch automatically.
-      </p>
-      {results?.items.length === 0 && (
-        <p>No recorded batches in this workspace.</p>
-      )}
-      {results?.items.map(({ record, outcomes }) => (
-        <article className="bulk-result" key={record.id}>
-          <h3>
-            {record.phase} · {new Date(record.created_at_ms).toISOString()}
-          </h3>
-          <p className="path">{record.id}</p>
-          {record.issue && (
-            <p role="alert">
-              {record.issue.kind}: {record.issue.message}
-            </p>
-          )}
-          <ol>
-            {record.items.map((item) => {
-              const outcome = outcomes.find(
-                (o) => o.operation_id === item.operation,
-              );
-              return (
-                <li key={item.worktree}>
-                  <span className="path">{pathText(item.path)}</span> ·{" "}
-                  {outcome?.phase ?? "blocked"} · {publicationStatus(outcome)}
-                  {item.issue && (
-                    <p>
-                      {item.issue.kind}: {item.issue.message}
-                    </p>
+                <details className="bulk-files">
+                  <summary>
+                    Included files · {name} · {includedCount} of {files.length}
+                  </summary>
+                  {files.length === 0 && (
+                    <p>No eligible files in the last local check.</p>
                   )}
-                  {outcome?.reason && <p>{outcome.reason}</p>}
+                  {files.map((file) => (
+                    <label className="bulk-path" key={pathKey(file.path)}>
+                      <input
+                        type="checkbox"
+                        checked={included(file.paths, config)}
+                        onChange={(e) =>
+                          updateInclusion(file.paths, e.target.checked)
+                        }
+                      />
+                      <span>
+                        Include {pathText(file.path)}
+                        {file.paths.length > 1 &&
+                          ` (from ${pathText(file.paths[0])})`}{" "}
+                        ·{" "}
+                        {file.submodule ? (
+                          "Submodule reference update"
+                        ) : (
+                          <FileStatus
+                            change={file.change}
+                            source={file.source}
+                          />
+                        )}{" "}
+                        ·{" "}
+                        {file.source === "index"
+                          ? "Staged content"
+                          : "Working file content"}
+                      </span>
+                    </label>
+                  ))}
+                </details>
+                {unmatched.length > 0 && (
+                  <div className="bulk-unmatched">
+                    <p>
+                      These exclusions are not present in the last local check.
+                      Fresh review validates them, including submodule
+                      references.
+                    </p>
+                    {unmatched.map((path) => (
+                      <p key={pathKey(path)}>
+                        {pathText(path)}{" "}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            change(id, {
+                              excluded: config.excluded.filter(
+                                (p) => pathKey(p) !== pathKey(path),
+                              ),
+                            })
+                          }
+                        >
+                          Remove exclusion {pathText(path)} · {name}
+                        </button>
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {dependencies.length > 0 && (
+                  <p className="warning">
+                    Selected submodules: {dependencies.join(", ")}. They run
+                    first. If a child commits, this parent needs a fresh review
+                    of its updated submodule reference.
+                  </p>
+                )}
+                <details className="bulk-options">
+                  <summary>
+                    Commit options · {name}
+                    {config.hooks !== "execute" ||
+                    config.signing !== "configured"
+                      ? " · Overrides active"
+                      : ""}
+                  </summary>
+                  <div className="activity-filters">
+                    <label>
+                      Hooks · {name}
+                      <select
+                        value={config.hooks}
+                        onChange={(e) =>
+                          change(id, {
+                            hooks: e.target
+                              .value as BatchConfiguration["hooks"],
+                          })
+                        }
+                      >
+                        <option value="execute">Run configured hooks</option>
+                        <option value="bypass_all">Bypass all hooks</option>
+                      </select>
+                    </label>
+                    <label>
+                      Signing · {name}
+                      <select
+                        value={config.signing}
+                        onChange={(e) =>
+                          change(id, {
+                            signing: e.target
+                              .value as BatchConfiguration["signing"],
+                          })
+                        }
+                      >
+                        <option value="configured">
+                          Use configured signing
+                        </option>
+                        <option value="unsigned">Create unsigned commit</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p>
+                    Hook and signing overrides are shown in the exact review.
+                  </p>
+                  <details>
+                    <summary>Manage exact path exclusions · {name}</summary>
+                    <p>
+                      Use this when a submodule path appears only in fresh
+                      review. Paths are stored exactly as entered; Core checks
+                      eligibility.
+                    </p>
+                    <label>
+                      Additional exclusion · {name}
+                      <input
+                        value={additional}
+                        aria-invalid={!!pathErrors[id]}
+                        maxLength={4096}
+                        onChange={(e) =>
+                          setAdditionalPaths((current) => ({
+                            ...current,
+                            [id]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            addExclusion();
+                          }
+                        }}
+                      />
+                    </label>
+                    {pathErrors[id] && <p role="alert">{pathErrors[id]}</p>}
+                    <button
+                      type="button"
+                      disabled={!additional}
+                      onClick={addExclusion}
+                    >
+                      Add exclusion · {name}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!config.excluded.length}
+                      onClick={() => change(id, { excluded: [] })}
+                    >
+                      Clear exclusions · {name}
+                    </button>
+                  </details>
+                </details>
+              </fieldset>
+            );
+          })}
+          <div className="bulk-review-actions">
+            <button
+              className={`primary${enabled && !locked && valid ? " action-shine" : ""}`}
+              disabled={!enabled || locked || !valid}
+            >
+              Review {selected.length}{" "}
+              {selected.length === 1 ? "repository" : "repositories"}
+            </button>
+            {!valid && (
+              <p role="status">
+                {selected.length > 20
+                  ? "Select at most 20 repositories."
+                  : "Resolve the readiness issues above before review."}
+              </p>
+            )}
+            <p className="muted">
+              Review does not commit. You will inspect the exact plan before
+              approval. Commits run sequentially and stop on failure; completed
+              commits are kept.
+            </p>
+          </div>
+        </form>
+      )}
+      {executionError && <p role="alert">{executionError}</p>}
+      {executing && plan && (
+        <section className="bulk-current" aria-label="Current commit progress">
+          <h2>Committing reviewed repositories</h2>
+          <p role="status">
+            {progress
+              ? `${progress.view.outcomes.filter((o) => o.published).length} of ${plan.items.length} committed locally`
+              : "Waiting for Core progress…"}
+          </p>
+          {!progress && (
+            <ol>
+              {plan.items.map((item) => (
+                <li key={item.worktree}>
+                  <FinderLink
+                    bridge={bridge}
+                    workspace={workspace}
+                    worktree={item.worktree}
+                    path={item.path}
+                  />{" "}
+                  Waiting for result
                 </li>
-              );
-            })}
-          </ol>
+              ))}
+            </ol>
+          )}
           <button
-            disabled={
-              busy ||
-              record.phase === "proposed" ||
-              record.phase === "executing" ||
-              record.items.every((item) =>
-                outcomes.some(
-                  (o) => o.operation_id === item.operation && o.published,
-                ),
-              )
-            }
+            type="button"
+            disabled={cancelling}
             onClick={() => {
-              const unfinished = record.items
-                .filter(
-                  (item) =>
-                    !outcomes.some(
-                      (o) => o.operation_id === item.operation && o.published,
-                    ),
-                )
-                .map((item) => item.worktree);
-              setSelected(unfinished);
+              setCancelling(true);
+              void bridge.cancel(executionOwner.current).catch((e) => {
+                setExecutionError(String(e));
+                setCancelling(false);
+              });
             }}
           >
-            Select unfinished worktrees for fresh review
+            {cancelling ? "Cancellation requested…" : "Cancel remaining work"}
           </button>
-        </article>
-      ))}
-      {results?.next != null && (
-        <button
-          disabled={busy}
-          onClick={() => void act(() => refresh(results.next!))}
-        >
-          Load older batches
-        </button>
+          <p>
+            Cancellation may stop the current commit. Completed commits are
+            kept.
+          </p>
+        </section>
       )}
+      {latest && (
+        <section aria-label="Latest batch results">
+          <h2>{executing ? "Repository progress" : "Latest results"}</h2>
+          <BulkResults
+            bridge={bridge}
+            workspace={workspace}
+            view={latest}
+            current={progress?.current}
+            busy={locked}
+            onRetry={retrySelection}
+            onRecovery={onRecovery}
+          />
+        </section>
+      )}
+      <details className="bulk-previous">
+        <summary>
+          Previous batches
+          {results
+            ? ` · ${results.items.filter((item) => item.record.id !== plan?.id).length}`
+            : ""}
+        </summary>
+        <p>
+          Previous results are saved. Batches never resume automatically after
+          cancellation or restart.
+        </p>
+        {loadingResults && <p role="status">Loading batch results…</p>}
+        {resultsError && (
+          <p role="alert">
+            Could not load results: {resultsError}{" "}
+            <button type="button" onClick={() => void refresh()}>
+              Retry batch results
+            </button>
+          </p>
+        )}
+        {results?.items.length === 0 && (
+          <p>No previous batches in this workspace.</p>
+        )}
+        {results?.items
+          .filter((item) => item.record.id !== plan?.id)
+          .map((view) => (
+            <BulkResults
+              key={view.record.id}
+              bridge={bridge}
+              workspace={workspace}
+              view={view}
+              busy={locked}
+              onRetry={retrySelection}
+              onRecovery={onRecovery}
+            />
+          ))}
+        {results?.next != null && (
+          <button
+            disabled={loadingResults || locked}
+            type="button"
+            onClick={() => void refresh(results.next!)}
+          >
+            Load older batches
+          </button>
+        )}
+      </details>
     </section>
   );
 }

@@ -167,6 +167,22 @@ function fixture(
   );
   return { request, user: userEvent.setup(), flush: () => flushSave() };
 }
+async function openAdvanced(user: ReturnType<typeof userEvent.setup>) {
+  const advanced = screen.getByRole("tab", { name: "Advanced model settings" });
+  if (advanced.hasAttribute("disabled")) {
+    await user.click(screen.getByRole("tab", { name: "Connection & model" }));
+    await user.click(
+      screen.getByRole("button", { name: "Connect & Load Models" }),
+    );
+    await screen.findByText(/Provider reachable/);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Model" }),
+      "qwen3.5:9b-q4_K_M",
+    );
+  }
+  await user.click(advanced);
+}
+
 it("tests the entered server, selects its model, edits parameters and saves one configuration", async () => {
   const { request, user } = fixture();
   const address = await screen.findByLabelText("Server address");
@@ -186,21 +202,12 @@ it("tests the entered server, selects its model, edits parameters and saves one 
       }),
     ),
   );
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Model" }),
     "qwen3.5:9b-q4_K_M",
   );
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   fireEvent.change(screen.getByLabelText("Temperature"), {
     target: { value: "0.3" },
   });
@@ -255,8 +262,10 @@ it("reports a failed test and does not allow model selection", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Connection refused",
   );
-  expect(screen.getByRole("tab", { name: "Model" })).toBeDisabled();
-  expect(screen.getByRole("tab", { name: "Model settings" })).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  expect(
+    screen.getByRole("tab", { name: "Advanced model settings" }),
+  ).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Save AI settings" })).toBeNull();
   expect(
     request.mock.calls.some(([r]) => r.kind === "review_ai_messages"),
@@ -297,22 +306,13 @@ it("loads existing settings with an editable server address and preserves model 
   };
   const { user, request } = fixture(false, saved);
   await screen.findByLabelText("Server address");
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   expect(screen.getByLabelText("Temperature")).toHaveValue(0.4);
   expect(screen.queryByRole("button", { name: "Save AI settings" })).toBeNull();
   expect(
     request.mock.calls.some(([r]) => r.kind === "review_ai_discovery"),
-  ).toBe(true);
-  await user.click(screen.getByRole("tab", { name: "Server" }));
+  ).toBe(false);
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
 
   await waitFor(() =>
     expect(screen.getByLabelText("Server address")).toHaveValue(
@@ -329,20 +329,11 @@ it("loads existing settings with an editable server address and preserves model 
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue(
     "mara-lab:latest",
   );
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   expect(screen.getByLabelText("Temperature")).toHaveValue(0.4);
   expect(screen.getByLabelText("System instructions")).toHaveValue(
     "Saved instructions",
@@ -366,28 +357,21 @@ it("loads existing settings with an editable server address and preserves model 
 it("unlocks tabs after connecting and preserves edits with keyboard navigation", async () => {
   const { user, request } = fixture();
   await screen.findByLabelText("Server address");
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   fireEvent.change(screen.getByLabelText("System instructions"), {
     target: { value: "Unsaved instructions" },
   });
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   expect(screen.getByRole("combobox", { name: "Model" })).toBeEnabled();
   await user.keyboard("{ArrowRight}");
-  expect(screen.getByRole("tab", { name: "Model settings" })).toHaveFocus();
+  expect(
+    screen.getByRole("tab", { name: "Advanced model settings" }),
+  ).toHaveFocus();
   expect(screen.getByLabelText("System instructions")).toHaveValue(
     "Unsaved instructions",
   );
   await user.keyboard("{Home}");
-  expect(screen.getByRole("tab", { name: "Server" })).toHaveFocus();
+  expect(screen.getByRole("tab", { name: "Connection & model" })).toHaveFocus();
   expect(screen.queryByRole("button", { name: /^(Next|Back)$/ })).toBeNull();
   expect(
     request.mock.calls.some(([r]) => r.kind === "review_ai_discovery"),
@@ -396,16 +380,7 @@ it("unlocks tabs after connecting and preserves edits with keyboard navigation",
 it("starts parameters blank, clears overrides, and resets them when choosing another model", async () => {
   const { user, request } = fixture();
   await screen.findByLabelText("Server address");
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   for (const label of [
     "Temperature",
     "Top P",
@@ -426,26 +401,17 @@ it("starts parameters blank, clears overrides, and resets them when choosing ano
   fireEvent.change(screen.getByLabelText("Temperature"), {
     target: { value: "0" },
   });
-  await user.click(screen.getByRole("tab", { name: "Server" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   await user.click(
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Model" }),
     "mara-lab:latest",
   );
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   expect(screen.getByLabelText("Temperature")).toHaveValue(null);
   await waitFor(() =>
     expect(request).toHaveBeenCalledWith(
@@ -463,21 +429,12 @@ it("unsets one parameter without changing the others and shows model default gho
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Model" }),
     "mara-lab:latest",
   );
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   fireEvent.change(screen.getByLabelText("Temperature"), {
     target: { value: "0" },
   });
@@ -572,16 +529,7 @@ it("reports an automatic save failure and refuses a successful close flush", asy
 it("offers context presets and useful token increments without setting defaults", async () => {
   const { user } = fixture();
   await screen.findByLabelText("Server address");
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   const context = screen.getByLabelText("Context size");
   const output = screen.getByLabelText("Maximum output tokens");
   expect(context).toHaveAttribute("step", "1024");
@@ -610,16 +558,7 @@ it("offers context presets and useful token increments without setting defaults"
 it("allows integer seeds and randomizes across the full seed range", async () => {
   const { user } = fixture();
   await screen.findByLabelText("Server address");
-  if (
-    screen.getByRole("tab", { name: "Model settings" }).hasAttribute("disabled")
-  ) {
-    await user.click(screen.getByRole("tab", { name: "Server" }));
-    await user.click(
-      screen.getByRole("button", { name: "Connect & Load Models" }),
-    );
-    await screen.findByText(/Provider reachable/);
-  }
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await openAdvanced(user);
   const seed = screen.getByLabelText("Seed");
   expect(seed).toHaveValue(null);
   expect(seed).toHaveAttribute("min", "0");
@@ -643,36 +582,27 @@ it("allows integer seeds and randomizes across the full seed range", async () =>
   }
 });
 
-it("keeps model tabs locked until a live connection succeeds and relocks on edits", async () => {
+it("keeps advanced controls disabled until a model is chosen and retains them offline", async () => {
   const { user } = fixture();
   await screen.findByLabelText("Server address");
-  const modelTab = screen.getByRole("tab", { name: "Model" });
-  const settingsTab = screen.getByRole("tab", { name: "Model settings" });
-  expect(modelTab).toBeDisabled();
-  expect(settingsTab).toBeDisabled();
-  screen.getByRole("tab", { name: "Server" }).focus();
-  await user.keyboard("{End}");
-  expect(screen.getByRole("tab", { name: "Server" })).toHaveFocus();
-  expect(screen.getByText(/A successful connection unlocks/)).toBeVisible();
+  const advanced = screen.getByRole("tab", { name: "Advanced model settings" });
+  expect(advanced).toBeDisabled();
   await user.click(
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  expect(modelTab).toBeEnabled();
-  expect(settingsTab).toBeEnabled();
-  expect(screen.getByRole("tab", { name: "Server" })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Model" }),
+    "mara-lab:latest",
   );
+  expect(advanced).toBeEnabled();
   fireEvent.change(screen.getByLabelText("Port"), {
     target: { value: "11435" },
   });
-  expect(modelTab).toBeDisabled();
-  expect(settingsTab).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Port"), {
-    target: { value: "11434" },
-  });
-  expect(modelTab).toBeDisabled();
+  expect(advanced).toBeEnabled();
+  expect(screen.getByText("Not checked this session")).toBeVisible();
+  await user.click(advanced);
+  expect(screen.getByLabelText("System instructions")).toBeVisible();
 });
 
 it("defaults Thinking off and automatically saves toggling it on and off", async () => {
@@ -682,12 +612,14 @@ it("defaults Thinking off and automatically saves toggling it on and off", async
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Model" }),
     "mara-lab:latest",
   );
-  await user.click(screen.getByRole("tab", { name: "Model settings" }));
+  await user.click(
+    screen.getByRole("tab", { name: "Advanced model settings" }),
+  );
   const thinking = screen.getByRole("checkbox", { name: "Thinking" });
   expect(thinking).not.toBeChecked();
   await user.click(thinking);
@@ -742,7 +674,7 @@ it("treats the empty model option as a placeholder after selecting and saving a 
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  await user.click(screen.getByRole("tab", { name: "Model" }));
+  await user.click(screen.getByRole("tab", { name: "Connection & model" }));
   const model = screen.getByRole("combobox", { name: "Model" });
   await user.selectOptions(model, "qwen3.5:9b-q4_K_M");
   await act(async () => {
@@ -772,7 +704,9 @@ it("treats the empty model option as a placeholder after selecting and saving a 
     screen.getByRole("button", { name: "Connect & Load Models" }),
   );
   await screen.findByText(/Provider reachable/);
-  await reopened.user.click(screen.getByRole("tab", { name: "Model" }));
+  await reopened.user.click(
+    screen.getByRole("tab", { name: "Connection & model" }),
+  );
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue(
     "qwen3.5:9b-q4_K_M",
   );

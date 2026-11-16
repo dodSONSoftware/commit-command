@@ -1,12 +1,16 @@
 # What Commit Command Is
 
-Updated November 7, 2026. Current acceptance and next work are maintained in
+## Current interface amendment — November 16, 2026
+
+The [desktop UI guide](DESKTOP_UI_GUIDE.md) describes the final interface, including inline Bulk Commit selection, Changes copy/ignore/editor controls, Remotes cards/tasks, Settings and shared feedback. [Validation reconciliation](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) distinguishes automated checks, installed observations and remaining acceptance. The current ordinary desktop enables controlled writes by default; an explicit read-only build remains supported. The user-approved clean fast-forward Pull is implemented within D-049's bounded envelope. Historical checkpoint wording is superseded where this amendment states current behavior.
+
+Updated November 16, 2026. Current acceptance and next work are maintained in
 [EXECUTION_STATUS.md](EXECUTION_STATUS.md). This overview separates implemented
 capabilities from intended product features; it does not declare production readiness.
 
 ## The application in one paragraph
 
-**Commit Command (formerly GitFleet) is a local desktop workspace manager for developers working across multiple Git repositories.** You choose a directory containing your projects, and GitFleet discovers the repositories beneath it, presents their status together, and lets you inspect changes, commit history, and activity without opening each repository separately. Its controlled-write services support explicitly reviewed staging and commits, including batches across selected repositories. Those services are present in the code, but ordinary desktop builds keep trust grants, Git writes, and managed Git remote execution disabled while acceptance work continues. Supported separately reviewed observation, fetch download/import and upstream setup are implemented. Exact individual fast-forward publication and separately reviewed observation recovery are implemented with selected acceptance; guided per-item push queues and guarded deterministic SemVer Actions also have selected acceptance. Optional AI settings, profiles, templates, model discovery, synthetic diagnostics and endpoint-bound native Keychain authentication are implemented. Each provider request requires exact native approval. Bounded repository context, exact native source review and text suggestions for manual drafts are implemented with selected fixture acceptance. Hierarchical model analysis and separately bounded automatic commits remain unfinished; all supported manual workflows work without AI.
+**Commit Command (formerly GitFleet) is a local desktop workspace manager for developers working across multiple Git repositories.** You choose a directory containing your projects, and GitFleet discovers the repositories beneath it, presents their status together, and lets you inspect changes, commit history, and activity without opening each repository separately. Its controlled-write services support explicitly reviewed staging and commits, including batches across selected repositories. Ordinary desktop builds enable controlled trust grants, Git writes and supported remote execution through the default desktop-writes feature; operation-specific checks and acceptance limits still apply. Supported separately reviewed observation, fetch download/import and upstream setup are implemented. Exact individual fast-forward publication and separately reviewed observation recovery are implemented with selected acceptance; guided per-item push queues and guarded deterministic SemVer Actions also have selected acceptance. Optional AI settings, profiles, templates, model discovery, synthetic diagnostics and endpoint-bound native Keychain authentication are implemented. AI Assist is an explicit source-generation action without an additional Send source dialog; source/destination checks and the other provider-purpose approval boundaries remain. Bounded repository context, explicit AI Assist source authorization and text suggestions for manual drafts are implemented with selected fixture acceptance. Hierarchical model analysis and separately bounded automatic commits remain unfinished; all supported manual workflows work without AI.
 
 ## The problem it addresses
 
@@ -53,7 +57,7 @@ The following describes source capabilities. Feature availability and acceptance
 | Workspace overview | Table and tree presentations, repository status, explicit selection, and repository tabs. |
 | Changes inspection | Staged and unstaged changes, untracked previews, diffs, and persistent commit drafts. Staged content and working-file content are distinct sources. |
 | Repository history | Commit history, parent/merge graph, commit details, and historical diffs. Each graph belongs to its repository. |
-| Workspace activity | Timeline, activity lanes, and contribution heatmap derived from Git history, with filters and navigation into repository history. Activity lanes do not imply ancestry between unrelated repositories. |
+| Workspace activity | Timeline, By repository, and Calendar derived from Git history, with filters and navigation into repository history. Activity lanes do not imply ancestry between unrelated repositories. |
 | Local controlled writes | Feature-gated full-file stage/unstage and selective commits, exact content/message review, trust checks, supported hook policies, signing, durable outcomes, and guarded recovery. |
 | Bulk local commits | Explicit selected-worktree batches, shared messages and per-repository choices, exclusions, index-only or working-content selection, dependency checks, and durable results. |
 | Operation records | Local operation phases and outcomes, batch results, and remote-observation history. Desktop views expose the unified audit chronology, filters and detailed records. |
@@ -67,9 +71,9 @@ The Core also supplies a headless inspection CLI. A separate feature-gated inter
 
 ## What the ordinary desktop build permits
 
-The default desktop application supports local inspection and saves its own workspace and presentation state. **Ordinary builds reject desktop trust grants, write execution, and remote-observation review in Rust, and disable the corresponding controls in the interface.** Read-only here refers to managed Git repositories, not to the application's own settings and database.
+The default desktop application supports local inspection and saves its own workspace and presentation state. **Ordinary builds enable controlled desktop trust/write/remote operations through the default `desktop-writes` feature. Explicit read-only builds reject those mutations in Rust and disable the corresponding UI controls.** Read-only here refers to managed Git repositories, not to the application's own settings and database.
 
-The separate Cargo feature `desktop-writes` enables acceptance workflows. It is disabled by default. Enabling it does not itself trust a repository or approve an operation: the normal trust and independent native review requirements still apply. Write validation uses disposable fixtures and isolated signing material.
+The separate Cargo feature `desktop-writes` enables acceptance workflows. It is enabled by default; omit default features to build a read-only host. Enabling it does not itself trust a repository or approve an operation: the normal trust and independent native review requirements still apply. Write validation uses disposable fixtures and isolated signing material.
 
 The default Core crate also has no write features enabled. The desktop adapter explicitly includes Core's application services and controlled-write implementation, then applies its own desktop capability gate. Code being compiled into the desktop backend does not make it available for ordinary execution.
 

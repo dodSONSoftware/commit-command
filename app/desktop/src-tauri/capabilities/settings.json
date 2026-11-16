@@ -22,6 +22,8 @@
     "core:window:allow-set-size",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "core:window:allow-destroy"
+    "core:window:allow-destroy",
+    "allow-repository-path-action",
+    "core:window:allow-set-title"
   ]
 }

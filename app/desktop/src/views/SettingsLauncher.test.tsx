@@ -66,3 +66,19 @@ it("unblocks the owner and reports a native opening failure", async () => {
   );
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+it("opens Settings from the native menu request and unregisters the listener", async () => {
+  let show = () => {};
+  const stop = vi.fn();
+  const subscribe = vi.fn(async (callback: () => void) => {
+    show = callback;
+    return stop;
+  });
+  const open = vi.fn(async () => {});
+  const { unmount } = render(
+    <SettingsLauncher disabled={false} subscribe={subscribe} open={open} />,
+  );
+  await act(async () => show());
+  expect(open).toHaveBeenCalledOnce();
+  unmount();
+  expect(stop).toHaveBeenCalledOnce();
+});

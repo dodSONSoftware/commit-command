@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0 - 2026-11-16
+
+- Share the selected Changes/History/Remotes view across repositories instead of restoring independent per-repository choices; migrate legacy state and preserve the shared choice across tab closure and workspace switching.
+- Match Bulk Commit review buttons to the full-width, taller single-repository Review commit button.
+- Disable and dim the entire Remotes Exchange work card when no remote is configured, including keyboard/disclosure interaction; re-enable it after configuration refresh.
+- Clear shared Bulk Commit/Overview repository selection after a successfully completed batch while retaining drafts, results and non-complete batch selections.
+- Combine Bulk Commit selection and selected-repository details into one card grid with branch/file counts and readiness; remove the duplicate selected table and deselect cards directly.
+- Simplify inline Bulk Commit repository cards by hiding visible paths while retaining path search and hover details.
+- Explain stale working-content commit reviews clearly and add Refresh and review again to refresh/reopen the exact selection for inspection without automatically retrying a commit.
+- Emphasize the Remotes empty-state heading with doubled text size, red color and vertical spacing.
+- Clear Changes file inspection and inclusion selections after a completed commit so committed files do not remain displayed as selected; preserve preparation on cancellation/failure.
+- Add matching per-file Stage buttons to unstaged/new-file rows, preserving exact row/rename targeting and unrelated inclusion.
+- Add a direct per-file Unstage action to staged rows and make the repository Review commit button 50% taller.
+- Make ignored filenames toggle working-file inspection in the shared Changes preview, including filename copying and binary-file feedback, without unignoring or staging them.
+- Toggle Changes file inspection on repeated filename clicks, keep staged/working versions distinct, preserve commit inclusion, and show “No file selected” when the preview is closed. Ignore late inspection results after deselection.
+- Revise Overview and Workspace Activity with default-expanded activity, immediate refresh overlays, one shared UTC period, timeline/repository/calendar views, persistent filters and History navigation.
+- Add consistent semantic working-tree/sync badge colors and 50% background color mixing, while retaining explicit text and local-tracking qualifications.
+- Rework Bulk Commit around inline searchable repository cards, immediate shared Overview selection, clear-search/selection controls, explicit message-source precedence, per-message Clear, structured review/progress and collapsed previous batches.
+- Rework Remotes connection summaries/cards, branch/task controls, contextual authentication, saved checks/downloads and outcome feedback while preserving separate remote review boundaries.
+- Improve Settings shortcut/pane restoration, full-width panels, scale controls, automatic-save feedback, AI readiness/offline controls and saved-workspace management.
+- Improve Changes inclusion/filtering, collapsible staged/working groups, readable unified diffs, resizable panes, contextual loading and scoped success/cancellation notifications that dismiss when opening Operation results.
+- Add untracked-file Ignore, searchable/paged Ignored files with Unignore, and a root .gitignore editor with explicit Save/Cancel and concurrent-edit protection. Remove the briefly added Stop tracking and ignore action at the user's request.
+- Add a filename-copy icon to the Changes preview, always-visible AI generation details, and direct AI Assist source authorization without the redundant source-confirmation dialog.
+- Align Operation results headings, show its explanation as a paragraph, enable/shine Apply audit filters only for pending changes, add cancelled-batch badges and accelerate shared action shine with reduced-motion support.
+- Record the current UI workflows, validation boundaries and verified local development installations in /Applications; no new release publication is implied.
+- Restore workspaces with visible startup progress, retry/alternate-workspace recovery, saved-folder matching and explicit close/separate-workspace controls.
+- Expose structured bulk review details and progress events while preserving durable outcomes and write gates.
+- Mark shallow-history activity coverage as incomplete and extend regression coverage for the revised workflows.
+- Advance root release metadata to 0.4.0, Bronze Ferret; preserve component package versions.
+
 ## 0.3.0 - 2026-11-15
 
 - Add a Workspaces settings tab with individual selection, Select all, Remove selected, and Clear all controls for saved workspace entries.

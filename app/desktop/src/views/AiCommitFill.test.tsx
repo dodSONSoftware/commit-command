@@ -107,7 +107,7 @@ function fixture(
 }
 it("greys out filling when AI configuration is missing and rechecks when returning to the app", async () => {
   const { request, ready } = fixture(false);
-  const button = screen.getByRole("button", { name: "Fill with AI" });
+  const button = screen.getByRole("button", { name: "Generate message" });
   expect(button).toBeDisabled();
   await screen.findByText(/Connect your server/);
   expect(button).toHaveAttribute("title", expect.stringContaining("Settings"));
@@ -121,7 +121,9 @@ it("greys out filling when AI configuration is missing and rechecks when returni
 it("requires selected changes even when local AI configuration is available", async () => {
   fixture(true, false);
   await screen.findByText("Select changed files to generate a commit message.");
-  expect(screen.getByRole("button", { name: "Fill with AI" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Generate message" }),
+  ).toBeDisabled();
 });
 
 async function generation(
@@ -249,7 +251,7 @@ async function generation(
 }
 it("fills the message from one click without a dialog or extra confirmation", async () => {
   const f = await generation();
-  const button = screen.getByRole("button", { name: "Fill with AI" });
+  const button = screen.getByRole("button", { name: "Generate message" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   await waitFor(() =>
@@ -276,14 +278,18 @@ it("fills the message from one click without a dialog or extra confirmation", as
 it("shows failures beside the button and preserves the draft", async () => {
   const f = await generation(true);
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Server is unavailable",
   );
   expect(f.onUse).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Generate message" }),
+  ).toBeEnabled();
 });
 
 it("shows the actual AI step while waiting and clears feedback on completion", async () => {
@@ -307,9 +313,11 @@ it("shows the actual AI step while waiting and clears feedback on completion", a
     return original(request);
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   expect(await screen.findByText("Reading selected changes…")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Generating message…" }),
@@ -319,7 +327,9 @@ it("shows the actual AI step while waiting and clears feedback on completion", a
   await act(async () => resumeModel());
   await waitFor(() => expect(f.onUse).toHaveBeenCalledOnce());
   expect(screen.queryByRole("status")).toBeNull();
-  expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Generate message" }),
+  ).toBeEnabled();
 });
 
 it.each(["capture", "model"])(
@@ -343,10 +353,10 @@ it.each(["capture", "model"])(
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Fill with AI" }),
+        screen.getByRole("button", { name: "Generate message" }),
       ).toBeEnabled(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
     await screen.findByText(
       phase === "capture"
         ? "Reading selected changes…"
@@ -364,7 +374,7 @@ it.each(["capture", "model"])(
     await act(async () => resume());
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Fill with AI" }),
+        screen.getByRole("button", { name: "Generate message" }),
       ).toBeEnabled(),
     );
     expect(f.onUse).not.toHaveBeenCalled();
@@ -392,9 +402,11 @@ it("waits for confirmed loading before reading or sending selected changes", asy
     return original(request);
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   expect(await screen.findByText("Loading model…")).toBeVisible();
   expect(
     f.request.mock.calls.some(
@@ -421,9 +433,11 @@ it("reports a model loading failure without sending repository changes", async (
     return reply;
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Model loading timed out after 120 seconds",
   );
@@ -448,9 +462,11 @@ it("cancels model loading without capturing or sending selected changes", async 
     return original(request);
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await screen.findByText("Loading model…");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
@@ -461,7 +477,9 @@ it("cancels model loading without capturing or sending selected changes", async 
   );
   await act(async () => resume());
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
   expect(f.onUse).not.toHaveBeenCalled();
   expect(
@@ -501,9 +519,11 @@ it("streams into the composer before completion and shows Ollama performance met
     return response;
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() => expect(f.onUse).toHaveBeenCalledWith("fix: update"));
   expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   expect(
@@ -515,6 +535,11 @@ it("streams into the composer before completion and shows Ollama performance met
     ),
   );
   const info = screen.getByLabelText("AI generation information");
+  expect(info).toBeVisible();
+  expect(info.closest("details")).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: "Generation details" }),
+  ).toBeVisible();
   expect(info).toHaveTextContent("3.0 s");
   expect(info).toHaveTextContent("10.0 tokens/s");
   expect(info).toHaveTextContent("Input tokens100");
@@ -543,9 +568,11 @@ it("retains streamed text and statistics when the server hits its output limit",
     return response;
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The partial message remains in the editor",
   );
@@ -579,15 +606,19 @@ it("cancels streaming without applying late text or a completed replacement", as
     return response;
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() =>
     expect(f.onUse).toHaveBeenCalledWith("fix: partial message"),
   );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
   expect(f.onUse).toHaveBeenCalledTimes(1);
   expect(f.request).toHaveBeenCalledWith({ kind: "cancel_ai_job", id: "job" });
@@ -624,20 +655,24 @@ it("stops late streamed updates when a manual edit supersedes the generation", a
     return response;
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() => expect(messages).toEqual(["partial"]));
   owns = false;
   await waitFor(() => expect(update).toHaveBeenCalledWith("late replacement"));
   expect(messages).toEqual(["partial"]);
   expect(f.request).toHaveBeenCalledWith({ kind: "cancel_ai_job", id: "job" });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
   owns = true;
   f.request.mockImplementation(original);
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() => expect(messages).toHaveLength(2));
   expect(messages).not.toContain("late replacement");
 });
@@ -662,9 +697,11 @@ it("rejects an old workspace response while a newer generation can complete", as
     return response;
   });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() => expect(finish).toBeDefined());
   f.switchWorkspace();
   old = false;
@@ -672,8 +709,10 @@ it("rejects an old workspace response while a newer generation can complete", as
   await act(async () => finish!(response));
   expect(f.onUse).not.toHaveBeenCalled();
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Generate message" }),
+    ).toBeEnabled(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() => expect(f.onUse).toHaveBeenCalledOnce());
 });

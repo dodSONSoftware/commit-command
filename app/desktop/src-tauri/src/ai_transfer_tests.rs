@@ -150,6 +150,13 @@ fn settings_source_transfer_and_saved_fill() {
     assert!(probe.starts_with("GET /api/tags "));
     assert!(!probe.contains("F08 ordinary repository sentinel"));
     let check_review = |review: &gitfleet_core::ai::provider::Review| {
+        assert!(native_dialog::authorize_ai_assist_source(review));
+        let mut unrelated = review.clone();
+        unrelated.purpose = gitfleet_core::ai::provider::Purpose::EditorTest;
+        assert!(!native_dialog::authorize_ai_assist_source(&unrelated));
+        unrelated.purpose = gitfleet_core::ai::provider::Purpose::AssistedMessages;
+        unrelated.source = None;
+        assert!(!native_dialog::authorize_ai_assist_source(&unrelated));
         idle(&saved);
         assert_eq!(
             review.endpoint,
@@ -195,7 +202,7 @@ fn settings_source_transfer_and_saved_fill() {
     fill["context_fingerprint"] = json!(refreshed.bundle.fingerprint);
     let Data::Executed(result) = run(&main, fill, &mut |review| {
         check_review(review);
-        true
+        native_dialog::authorize_ai_assist_source(review)
     })
     .unwrap()
     .data

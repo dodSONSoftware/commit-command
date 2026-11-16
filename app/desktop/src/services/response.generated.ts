@@ -161,6 +161,11 @@ export type Data =
       [k: string]: unknown;
     }
   | {
+      kind: "workspace_folder_matches";
+      value: Workspace[];
+      [k: string]: unknown;
+    }
+  | {
       kind: "inventory";
       value: InventoryView;
       [k: string]: unknown;
@@ -168,6 +173,16 @@ export type Data =
   | {
       kind: "refreshed";
       value: StoredWorktree;
+      [k: string]: unknown;
+    }
+  | {
+      kind: "ignored_files";
+      value: IgnoredFiles;
+      [k: string]: unknown;
+    }
+  | {
+      kind: "gitignore_document";
+      value: GitignoreDocument;
       [k: string]: unknown;
     }
   | {
@@ -715,6 +730,11 @@ export type OperationAuditResult =
   | "needs_attention";
 /**
  * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "BatchMessageSource".
+ */
+export type BatchMessageSource = "shared" | "repository";
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "BatchMode".
  */
 export type BatchMode = "review_all" | "index_only";
@@ -806,6 +826,11 @@ export type ReviewedOperation =
   | "pull";
 /**
  * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "ActivityPeriod".
+ */
+export type ActivityPeriod = "week" | "today" | "month" | "year" | "custom";
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "OverviewDensity".
  */
 export type OverviewDensity = "comfortable" | "compact";
@@ -823,6 +848,12 @@ export type OverviewFilter =
   | "ahead"
   | "behind"
   | "issues";
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "WorkspaceDestination".
+ */
+export type WorkspaceDestination =
+  "repositories" | "activity" | "operations" | "bulk_commit";
 
 export interface Response {
   data: Data;
@@ -2169,6 +2200,7 @@ export interface BulkComposerState {
 export interface BatchConfiguration {
   excluded: NativePath[];
   hooks: HookPolicy;
+  message_source?: BatchMessageSource | null;
   mode: BatchMode;
   signing: SigningPreference;
 }
@@ -2481,6 +2513,26 @@ export interface ScanProgress {
 }
 /**
  * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "IgnoredFiles".
+ */
+export interface IgnoredFiles {
+  complete: boolean;
+  next?: number | null;
+  paths: NativePath[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "GitignoreDocument".
+ */
+export interface GitignoreDocument {
+  content: string;
+  exists: boolean;
+  fingerprint: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "HistoryPage".
  */
 export interface HistoryPage {
@@ -2552,12 +2604,20 @@ export interface DesktopState {
     | "issues";
   collapsed?: string[];
   density?: "comfortable" | "compact";
+  destination?: "repositories" | "activity" | "operations" | "bulk_commit";
   drafts: {
     [k: string]: string;
   };
   filter: string;
   inspector_width: number;
   layout: string;
+  overview_calendar_collapsed?: boolean;
+  overview_details?: boolean;
+  overview_hide_zero_days?: boolean;
+  /**
+   * Shared view; per-tab views are compatibility mirrors of this selection.
+   */
+  repository_view?: string | null;
   selected: string[];
   sidebar_collapsed?: boolean;
   sidebar_width: number;
@@ -2569,7 +2629,9 @@ export interface DesktopState {
 export interface ActivityViewState {
   author: string;
   mode: ActivityMode;
+  period?: "week" | "today" | "month" | "year" | "custom";
   reference: string;
+  selected_day?: string | null;
   since?: number | null;
   until?: number | null;
   worktree?: string | null;
@@ -2586,6 +2648,9 @@ export interface RepositoryTab {
   pinned?: boolean;
   scroll: number;
   source: ContentSource;
+  /**
+   * Compatibility mirror; DesktopState.repository_view is authoritative.
+   */
   view: string;
   worktree: string;
 }
@@ -2615,6 +2680,7 @@ export interface ReviewDisplay {
    * Set only by Core for approved provider reads; defaults fail closed.
    */
   allow_in_read_only_build?: boolean;
+  bulk?: BatchReview | null;
   content: string;
   epoch: number;
   expires_at_ms: number;
@@ -2622,6 +2688,42 @@ export interface ReviewDisplay {
   operation?: ReviewedOperation | null;
   summary: string;
   title: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "BatchReview".
+ */
+export interface BatchReview {
+  executable: boolean;
+  id: string;
+  items: BatchReviewItem[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "BatchReviewItem".
+ */
+export interface BatchReviewItem {
+  branch: string;
+  dependencies: string[];
+  hooks: HookPolicy;
+  issue?: Issue | null;
+  message: string;
+  path: NativePath;
+  selected: SelectedPath[];
+  signer?: string | null;
+  signing: SigningPreference;
+  worktree: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "SelectedPath".
+ */
+export interface SelectedPath {
+  path: NativePath;
+  source: ContentSource;
   [k: string]: unknown;
 }
 /**
@@ -2650,7 +2752,9 @@ export interface OperationPage {
 export interface ActivityViewState1 {
   author: string;
   mode: ActivityMode;
+  period?: "week" | "today" | "month" | "year" | "custom";
   reference: string;
+  selected_day?: string | null;
   since?: number | null;
   until?: number | null;
   worktree?: string | null;

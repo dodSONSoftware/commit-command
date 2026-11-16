@@ -1,5 +1,9 @@
 # GitFleet requirement execution crosswalk
 
+## November 16 interface routing update
+
+UI-001–UI-005 and GIT-001–GIT-015 now also route to the [desktop UI guide](DESKTOP_UI_GUIDE.md) and [reconciliation evidence](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md). Added owners include `CopyFileName.tsx`, `IgnoredFiles.tsx`, `UnifiedDiff.tsx`, `RepositoryPaneDivider.tsx`, `RefreshingOverlay.tsx` and Core `application/ignore.rs`; corresponding component/Git integration tests cover these additions. `BulkCommit.tsx` now uses inline immediate selection rather than a modal chooser. These are extensions of the existing UI/inspection/bulk requirements, not new requirement IDs or independent gate signoff.
+
 Reconciled November 7, 2026. [The current record](EXECUTION_STATUS.md) owns overall
 status and open gates G01–G11. This crosswalk owns requirement-to-code/test routing;
 its dispositions describe implementation evidence, not independent milestone signoff.
@@ -26,7 +30,7 @@ Established November 2, 2026 for P0. Each original acceptance requirement has an
 | UI-001 | Table/Tree share selection state, filters, and repository identity | desktop views/model/native host | App.test.tsx; model.test.ts; native acceptance | M3A/B; M8B | Partial renderer/native coverage |
 | UI-002 | Selecting parent repository does not select children | desktop views/model/native host | App.test.tsx; model.test.ts; native acceptance | M3A/B; M8B | Partial renderer/native coverage |
 | UI-003 | Overview permanent, repo tabs closable/restorable | desktop views/model/native host | App.test.tsx; model.test.ts; native acceptance | M3A/B; M8B | Partial renderer/native coverage |
-| UI-004 | Adaptive Changes/History selection and manual view persistence | desktop views/model/native host | App.test.tsx; model.test.ts; native acceptance | M3A/B; M8B | Partial renderer/native coverage |
+| UI-004 | Shared Changes/History/Remotes selection across repositories with saved file/History context | desktop views/model/native host | App.test.tsx; model.test.ts; native acceptance | M3A/B; M8B | Partial renderer/native coverage |
 | UI-005 | Responsive resizable panels; light/dark themes and accessible controls | desktop views/model/native host | App.test.tsx; model.test.ts; native acceptance | M3A/B; M8B | Partial: selected contrast/keyboard/AX, interactive Light/Dark switching and 1×/2× geometry passed; full VoiceOver/layout/scale/display-reconfiguration remains open (G03) |
 | GIT-001 | Read-only status returns staged/unstaged/untracked accurately | inspection/history/diff + writes | m1_read.rs; m2_writes.rs; m3_application.rs | M3A/B | Existing M1/M2 evidence; native and support-envelope gates remain |
 | GIT-002 | Stage full selected paths only (no unrelated paths) | inspection/history/diff + writes | m1_read.rs; m2_writes.rs; m3_application.rs | M3A/B | Existing M1/M2 evidence; native and support-envelope gates remain |

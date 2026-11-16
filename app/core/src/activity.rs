@@ -85,7 +85,10 @@ pub fn query(
             .split(|b| *b == b'\n')
             .filter(|s| !s.is_empty())
             .collect();
-        let complete = ids.len() <= limit;
+        let shallow_path = s.common_dir.join("shallow");
+        let shallow = shallow_path.exists()
+            && !inspection::file_bytes(&shallow_path, 2 * 1024 * 1024)?.is_empty();
+        let complete = ids.len() <= limit && !shallow;
         let ids = ids
             .into_iter()
             .take(limit)

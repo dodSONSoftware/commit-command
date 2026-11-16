@@ -1,6 +1,8 @@
 import type { Payload } from "./bridge";
 import type { WriteRequest } from "./request.generated";
 
+export class StaleCommitReviewError extends Error {}
+
 /** An executed request can contain a failed outcome; transport success is not Git success. */
 export function writeFeedback(
   response: Payload,
@@ -62,6 +64,16 @@ export function writeFeedback(
     return {
       error: true,
       message: `Git's result could not be confirmed. Open Operation results before retrying.${reason}`,
+    };
+  if (
+    request.kind === "commit" &&
+    reason.includes("StaleReview: Selected working content changed")
+  )
+    return {
+      error: true,
+      refreshReview: true,
+      message:
+        "A selected file changed while you were reviewing it. No commit was created. Refresh the repository and review the latest contents before trying again.",
     };
   return {
     error: true,

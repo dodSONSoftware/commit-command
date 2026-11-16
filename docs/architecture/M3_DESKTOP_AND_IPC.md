@@ -1,5 +1,17 @@
 # M3 desktop integration and IPC contracts
 
+## November 16 adapter/UI amendment
+
+Navigation now has an additive `DesktopState.repository_view` shared preference. Load/save and atomic close snapshots normalize valid legacy per-tab choices to the shared view, using the active/first tab when the new field is absent. Per-tab `view` remains a compatibility mirror, not an independent preference. The renderer carries the current shared choice across repository/workspace switches and after closing all tabs. Legacy validity/path/size checks remain in force; file and History context stays per repository.
+
+The [current UI guide](../DESKTOP_UI_GUIDE.md) and [reconciliation report](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) supersede dated presentation/default descriptions below. Current native defaults include `custom-protocol` and `desktop-writes`; explicit read-only builds remain supported. No renderer flag grants Git execution authority.
+
+Changes preview uses `CopyFileName` and the browser clipboard API with local success/failure feedback. Bulk Commit cards use the shared explicit selected-worktree state directly; no modal selection copy or Done/Cancel lifecycle remains. Settings uses the existing restricted window with remembered Appearance/AI/Workspaces pane, native shortcut/title, adaptive full-width panels and save feedback. `RefreshingOverlay` opens via layout effect for immediate task blur; preview-only reads retain local feedback. Repository write notifications are scoped and dismissed before Operation results navigation.
+
+Typed `IgnoreUntracked`, `IgnoredFiles`, `UnignorePath`, `ReadGitignore` and `SaveGitignore` route through the application facade. Ignore/editor mutations are classified as native writes, blocked in Settings/read-only builds, and serialized with active context/cancellation. They alter working ignore rules without staging/committing; the briefly added stop-tracking request is removed. See Core `application/ignore.rs` for literal paths, bounded reads, atomic replacement and fingerprint checks.
+
+For explicit AI Assist, native `authorize_ai_assist_source` accepts only AssistedMessages with captured source, without the redundant source dialog. Core still revalidates source/destination and cancellation. This is a specific later correction to the source-confirmation checkpoint wording below, not a general bypass for diagnostics, arbitrary requests or Git writes.
+
 Implemented after explicit user authorization. **Native acceptance is partial;
 M3 is not complete.** The earlier agent Computer Use policy denial remains historical.
 The [November 2 checkpoint](../M3_NATIVE_ACCEPTANCE_HANDOFF_2026-11-02.md) records later

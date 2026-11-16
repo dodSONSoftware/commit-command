@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
 import type { Change, ProfilePolicy } from "../services/request.generated";
 import type {
@@ -17,7 +17,9 @@ export function AuthenticationSettings({
   enabled,
   revision,
   act,
+  initialRemote = "",
 }: {
+  initialRemote?: string;
   bridge: Bridge;
   workspace: string;
   worktree: string;
@@ -28,6 +30,9 @@ export function AuthenticationSettings({
   act: (action: () => Promise<void>) => Promise<void>;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const initialized = useRef(false);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -38,30 +43,56 @@ export function AuthenticationSettings({
   const [known, setKnown] = useState("");
   const [identity, setIdentity] = useState("");
   const [agent, setAgent] = useState("");
-  const [remote, setRemote] = useState("");
+  const [remote, setRemote] = useState(initialRemote);
   const [profile, setProfile] = useState("");
   useEffect(() => {
     let live = true;
     void act(async () => {
-      const s = value(
-        await bridge.request({ kind: "authentication_settings" }),
-        "authentication_settings",
-      );
-      if (live) setSettings(s);
+      try {
+        const s = value(
+          await bridge.request({ kind: "authentication_settings" }),
+          "authentication_settings",
+        );
+        if (live) {
+          setSettings(s);
+          setError("");
+          if (!initialized.current) {
+            setProfile(
+              s.assignments.find(
+                (a) =>
+                  a.workspace === workspace &&
+                  a.worktree === worktree &&
+                  a.remote === initialRemote,
+              )?.profile ?? "",
+            );
+            initialized.current = true;
+          }
+        }
+      } catch (failure) {
+        if (live)
+          setError(
+            `Could not load authentication settings: ${String(failure)}`,
+          );
+      }
     });
     return () => {
       live = false;
     };
-  }, [bridge, workspace, worktree, revision, act]);
+  }, [bridge, workspace, worktree, revision, act, initialRemote, retry]);
   const review = (change: Change) =>
     void act(async () => {
-      await bridge.request({ kind: "review_authentication", change });
-      setSettings(
-        value(
-          await bridge.request({ kind: "authentication_settings" }),
-          "authentication_settings",
-        ),
-      );
+      try {
+        await bridge.request({ kind: "review_authentication", change });
+        setSettings(
+          value(
+            await bridge.request({ kind: "authentication_settings" }),
+            "authentication_settings",
+          ),
+        );
+        setError("");
+      } catch (failure) {
+        setError(`Authentication review could not finish: ${String(failure)}`);
+      }
     });
   const browse = (
     kind: "helper" | "known_hosts" | "public_identity" | "ca_file",
@@ -101,6 +132,20 @@ export function AuthenticationSettings({
   return (
     <section aria-label="Authentication profiles and assignments">
       <h3>Authentication profiles</h3>
+      {error && (
+        <div>
+          <p role="alert">{error}</p>
+          <button
+            disabled={busy}
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            Retry authentication settings
+          </button>
+        </div>
+      )}
+      {!settings && !error && (
+        <p role="status">Loading authentication settings…</p>
+      )}
       <p>
         Profiles store nonsecret account and tool settings. Each remote
         assignment and profile change requires an independent native review.

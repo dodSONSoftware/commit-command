@@ -1,5 +1,7 @@
 # Commit Command completion test catalog
 
+November 16 update: [current desktop workflows](../DESKTOP_UI_GUIDE.md) and [UI reconciliation/evidence](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) supersede earlier UI/default assumptions in this planning baseline. Inline repository selection, Changes ignore/editor/copy controls, shared feedback and Settings/Remotes/Activity revisions are implemented. Default `desktop-writes` is enabled; bounded clean fast-forward Pull is implemented under D-049. Historical case definitions/results remain evidence for their checkpoints; full native/accessibility/release acceptance still follows [execution status](../EXECUTION_STATUS.md).
+
 Use with [the runbook](COMPLETION_RUNBOOK.md) and [requirement coverage](COMPLETION_REQUIREMENT_COVERAGE.md). These are required acceptance scenarios, not assertions that the tests already exist or have passed. Reuse current tests/evidence when they prove the same scenario on the applicable source; add missing implementations to the owning suite named below. Every listed variant gets a separate result. A case with multiple variants passes only when every required variant passes or has an approved exclusion.
 
 ## Common procedure and independent oracles

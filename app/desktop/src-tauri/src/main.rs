@@ -177,6 +177,7 @@ async fn open_settings<R: tauri::Runtime>(
     workspace: Option<String>,
     worktree: Option<String>,
     theme: String,
+    section: Option<String>,
 ) -> Result<(), String> {
     check(&window, "main")?;
     if !["system", "light", "dark"].contains(&theme.as_str()) {
@@ -193,7 +194,13 @@ async fn open_settings<R: tauri::Runtime>(
         settings.show().map_err(|e| e.to_string())?;
         return settings.set_focus().map_err(|e| e.to_string());
     }
-    let context = json!({"workspace":workspace,"worktree":worktree,"theme":theme,"uiScale":state.ui_scale.load(std::sync::atomic::Ordering::Acquire)});
+    if section
+        .as_deref()
+        .is_some_and(|value| !["appearance", "ai", "workspaces"].contains(&value))
+    {
+        return Err("Invalid settings section".into());
+    }
+    let context = json!({"section":section,"workspace":workspace,"worktree":worktree,"theme":theme,"uiScale":state.ui_scale.load(std::sync::atomic::Ordering::Acquire)});
     present_owned_dialog(&window, &state, context, "Commit Command — Settings").await
 }
 
@@ -316,6 +323,7 @@ fn settings_request(request: &Request) -> bool {
         request,
         Request::Workspaces {}
             | Request::Remove { .. }
+            | Request::CreateSeparateWorkspace { .. }
             | Request::AppPreferences {}
             | Request::SaveAppPreference { .. }
             | Request::AiSettings {}
@@ -455,6 +463,9 @@ fn mutating_request(request: &Request) -> bool {
     matches!(
         request,
         Request::ExecuteReviewedOperation { .. }
+            | Request::IgnoreUntracked { .. }
+            | Request::UnignorePath { .. }
+            | Request::SaveGitignore { .. }
             | Request::CancelReviewedOperation { .. }
             | Request::ReviewVersionAction { .. }
             | Request::ReviewVersionRecovery { .. }
@@ -512,8 +523,14 @@ fn dispatch<R: tauri::Runtime>(
         && matches!(
             input.request,
             Request::ExecuteReviewedOperation { .. }
+                | Request::IgnoreUntracked { .. }
+                | Request::UnignorePath { .. }
+                | Request::SaveGitignore { .. }
                 | Request::Activate { .. }
+                | Request::CloseWorkspace { .. }
+                | Request::WorkspaceFolderMatches { .. }
                 | Request::Create { .. }
+                | Request::CreateSeparateWorkspace { .. }
                 | Request::Update { .. }
                 | Request::CloseInterruptedPushBatch { .. }
                 | Request::Remove { .. }
@@ -825,7 +842,13 @@ fn process_request(
             "Desktop writes are disabled in this read-only build",
         )
     };
-    if matches!(request, Request::ExecuteReviewedOperation { .. }) {
+    if matches!(
+        request,
+        Request::ExecuteReviewedOperation { .. }
+            | Request::IgnoreUntracked { .. }
+            | Request::UnignorePath { .. }
+            | Request::SaveGitignore { .. }
+    ) {
         if !cfg!(feature = "desktop-writes") {
             return Err(writes_disabled());
         }
@@ -869,6 +892,10 @@ fn process_request(
     Ok(response)
 }
 fn worker(mut core: Application, rx: mpsc::Receiver<Task>, app: tauri::AppHandle, host: Arc<Host>) {
+    let progress_app = app.clone();
+    core.set_batch_progress_listener(Arc::new(move |progress| {
+        let _ = progress_app.emit_to("main", "commit-command-bulk-progress", progress);
+    }));
     let mut saved_settings = core.settings_window_placement().ok().flatten();
     let mut settings_saved_at = Instant::now();
     loop {
@@ -906,7 +933,7 @@ fn worker(mut core: Application, rx: mpsc::Receiver<Task>, app: tauri::AppHandle
                     cancel,
                     |review| {
                         app.get_webview_window(&caller)
-                            .is_some_and(|parent| native_dialog::approve_ai_source(&parent, review))
+                            .is_some_and(|_| native_dialog::authorize_ai_assist_source(review))
                     },
                 );
                 #[cfg(feature = "native-acceptance-support")]
@@ -1063,7 +1090,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         host_options::parse(std::env::args_os().skip(1), std::env::var_os("HOME"))?;
     #[cfg(feature = "native-acceptance-support")]
     native_acceptance::initialize(&directory)?;
-    let mut core = Application::open(&directory, options)?;
+    let mut core = loop {
+        match Application::open_for_desktop(&directory, options.clone()) {
+            Ok(core) => break core,
+            Err(error) => {
+                let answer = rfd::MessageDialog::new()
+                    .set_title("Workspace information could not be opened")
+                    .set_description(format!("Commit Command could not open its saved workspace information. Close any other running copy and check that the application data folder is accessible, then retry.\n\nDetails: {error}"))
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_buttons(rfd::MessageButtons::OkCancelCustom("Retry".into(), "Quit".into()))
+                    .show();
+                if answer != rfd::MessageDialogResult::Custom("Retry".into()) {
+                    return Err(Box::new(error));
+                }
+            }
+        }
+    };
     #[cfg(target_os = "macos")]
     core.set_ai_secret_store(Arc::new(ai_credentials::KeychainStore::default()));
     #[cfg(feature = "native-acceptance-support")]
@@ -1131,6 +1173,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             None::<&str>,
                         )?,
                         &PredefinedMenuItem::separator(app)?,
+                        &MenuItem::with_id(
+                            app,
+                            "gitfleet-settings",
+                            "Settings…",
+                            true,
+                            Some("Cmd+,"),
+                        )?,
+                        &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::services(app, None)?,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::hide(app, None)?,
@@ -1151,6 +1201,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 app.on_menu_event(move |app, event| {
                     if event.id().as_ref() == "gitfleet-quit" {
                         shutdown::request(app.clone(), quit_host.clone());
+                    } else if event.id().as_ref() == "gitfleet-settings" {
+                        if let Some(settings) = app.get_webview_window("settings") {
+                            let _ = settings.show();
+                            let _ = settings.set_focus();
+                        } else if let Some(main) = app.get_webview_window("main") {
+                            let _ = main.set_focus();
+                            let _ = main.emit("commit-command-settings", ());
+                        }
                     } else if event.id().as_ref() == "gitfleet-about" {
                         if let Some(main) = app.get_webview_window("main") {
                             let _ = main.set_focus();
@@ -1329,6 +1387,22 @@ mod tests {
     #[test]
     fn bulk_review_uses_the_same_write_gate_as_individual_proposals() {
         for request in [
+            Request::IgnoreUntracked {
+                workspace: "w".into(),
+                worktree: "t".into(),
+                path: gitfleet_core::domain::NativePath::Utf8("local.log".into()),
+            },
+            Request::UnignorePath {
+                workspace: "w".into(),
+                worktree: "t".into(),
+                path: gitfleet_core::domain::NativePath::Utf8("local.log".into()),
+            },
+            Request::SaveGitignore {
+                workspace: "w".into(),
+                worktree: "t".into(),
+                content: String::new(),
+                fingerprint: "f".into(),
+            },
             Request::ExecuteReviewedOperation {
                 id: "review".into(),
                 operation: gitfleet_core::application::ReviewedOperation::Push,
@@ -1723,14 +1797,55 @@ mod tests {
             .contains("target"));
         let folder_action =
             json!({"target":{"workspace":"fixture","worktree":"registered"},"action":"reveal"});
-        for window in [&settings, &stranger] {
-            assert!(
-                invoke(window, "repository_path_action", folder_action.clone())
-                    .unwrap_err()
-                    .to_string()
-                    .contains("not allowed")
-            );
+        assert!(
+            invoke(&settings, "repository_path_action", folder_action.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("Unauthorized Settings folder action")
+        );
+        assert!(
+            invoke(&stranger, "repository_path_action", folder_action.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("not allowed")
+        );
+        for action in ["copy", "reveal"] {
+            assert!(invoke(
+                &settings,
+                "repository_path_action",
+                json!({"target":{"workspace":"fixture"},"action":action})
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("Unauthorized Settings folder action"));
         }
+        assert!(invoke(
+            &settings,
+            "repository_path_action",
+            json!({"target":{"workspace":"fixture","worktree":"registered"},"action":"open"})
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("Unauthorized Settings folder action"));
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| {
+                invoke(
+                    &settings,
+                    "repository_path_action",
+                    json!({"target":{"workspace":"fixture"},"action":"open"}),
+                )
+            });
+            let Task::RepositoryPathAction {
+                action: RepositoryPathAction::Open,
+                reply,
+                ..
+            } = rx.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Unexpected Settings folder operation")
+            };
+            reply.send(Ok(())).unwrap();
+            assert!(call.join().unwrap().is_ok());
+        });
 
         std::thread::scope(|scope| {
             let call = scope.spawn(|| invoke(&main, "repository_path_action", folder_action));

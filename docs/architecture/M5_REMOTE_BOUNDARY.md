@@ -1,5 +1,9 @@
 # M5 remote inspection and operation boundary
 
+## November 16 Remotes presentation amendment
+
+The Remotes tab automatically loads local connection summary/cards, shows branch/upstream/local comparison and separate saved server observations, and exposes Check remote/Fetch/Pull/Push task entry points. Contextual authentication discovery/manual controls preserve explicit assignment; saved profiles/assignments reload their displayed state. History/check/download sections start closed. Fetch stages preserve separate review boundaries; Pull stays within D-049's supported clean fast-forward envelope, and submodule-aware publication planning remains available. See the [current guide](../DESKTOP_UI_GUIDE.md#remotes), [Remotes implementation record](../REMOTES_IMPLEMENTATION_PLAN.md) and [validation reconciliation](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md). This does not grant network authority through local inspection or historical records.
+
 Reconciled November 7, 2026. [The current record](../EXECUTION_STATUS.md)
 owns acceptance status and next work. Local inspection, reviewed observation,
 authentication profiles, isolated fetch download, separate offline import/tracking-ref

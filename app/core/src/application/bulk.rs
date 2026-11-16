@@ -60,6 +60,32 @@ pub struct BatchPage {
     pub next: Option<usize>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BatchReviewItem {
+    pub worktree: String,
+    pub path: NativePath,
+    pub branch: String,
+    pub message: String,
+    pub selected: Vec<SelectedPath>,
+    pub hooks: HookPolicy,
+    pub signing: SigningPreference,
+    pub signer: Option<String>,
+    pub dependencies: Vec<WorktreeId>,
+    pub issue: Option<Issue>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BatchReview {
+    pub id: String,
+    pub executable: bool,
+    pub items: Vec<BatchReviewItem>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BatchProgress {
+    pub current: Option<String>,
+    pub view: BatchView,
+}
+pub type BatchProgressListener = std::sync::Arc<dyn Fn(BatchProgress) + Send + Sync>;
+
 fn path_key(path: &NativePath) -> Result<Vec<u8>> {
     Ok(path.relative()?.as_os_str().as_encoded_bytes().to_vec())
 }
@@ -421,6 +447,56 @@ impl Application {
         record.phase = BatchPhase::Cancelled;
         self.save_batch(record)
     }
+    pub fn set_batch_progress_listener(&mut self, listener: BatchProgressListener) {
+        self.batch_progress = Some(listener);
+    }
+    fn notify_batch_progress(&mut self, record: &BatchRecord, current: Option<String>) {
+        // Progress is optional presentation data; durable outcomes remain authoritative.
+        if let Some(listener) = self.batch_progress.clone() {
+            if let Ok(view) = self.batch_view(record.clone()) {
+                listener(BatchProgress { current, view });
+            }
+        }
+    }
+    pub(super) fn batch_review(&mut self, record: &BatchRecord) -> Result<BatchReview> {
+        let mut items = Vec::new();
+        for item in &record.items {
+            let mut row = BatchReviewItem {
+                worktree: item.worktree.0.clone(),
+                path: item.path.clone(),
+                branch: String::new(),
+                message: String::new(),
+                selected: Vec::new(),
+                hooks: HookPolicy::Execute,
+                signing: SigningPreference::Configured,
+                signer: None,
+                dependencies: item.dependencies.clone(),
+                issue: item.issue.clone(),
+            };
+            if let Some(operation) = &item.operation {
+                let proposal = self.writes.application_proposal(operation)?;
+                if let WriteRequest::Commit {
+                    selected, signing, ..
+                } = &proposal.request
+                {
+                    row.selected = selected.clone();
+                    row.signing = *signing;
+                }
+                row.branch = proposal.branch;
+                row.message = String::from_utf8_lossy(&proposal.message).into_owned();
+                row.hooks = proposal.hooks;
+                row.signer = proposal.signing.map(|s| s.fingerprint);
+            }
+            items.push(row);
+        }
+        Ok(BatchReview {
+            id: record.id.clone(),
+            executable: items
+                .iter()
+                .all(|i| i.issue.is_none() && !i.selected.is_empty()),
+            items,
+        })
+    }
     pub(super) fn describe_batch(
         &mut self,
         record: &BatchRecord,
@@ -468,6 +544,7 @@ impl Application {
                 record.phase = BatchPhase::Cancelled;
                 break;
             }
+            self.notify_batch_progress(&record, Some(item.worktree.0.clone()));
             let operation = item.operation.as_deref().ok_or_else(stale)?;
             let result = (|| {
                 self.writes
@@ -493,7 +570,9 @@ impl Application {
                     .execute_with_cancellation(&approval, cancellation.clone())
             })();
             match result {
-                Ok(outcome) if outcome.phase == Phase::Complete => {}
+                Ok(outcome) if outcome.phase == Phase::Complete => {
+                    self.notify_batch_progress(&record, None);
+                }
                 Ok(outcome) => {
                     record.phase = match outcome.phase {
                         Phase::NeedsReauthorization => BatchPhase::NeedsReauthorization,
@@ -525,6 +604,7 @@ impl Application {
             }
         }
         self.save_batch(&record)?;
+        self.notify_batch_progress(&record, None);
         Ok(serde_json::to_value(self.batch_view(record)?)?)
     }
 }

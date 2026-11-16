@@ -1,5 +1,7 @@
 # Commit Command — Implementation status archive
 
+November 16 interface follow-up: [current desktop guide](DESKTOP_UI_GUIDE.md) and [UI reconciliation](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md). The dated checkpoint content below is preserved; current defaults and final controls are defined in the current record and guide.
+
 Reconciled November 7, 2026. For current implementation, open acceptance gates
 and next work, use [the current record](EXECUTION_STATUS.md). This page preserves
 dated checkpoints; its older stop/resume, authorization, missing-feature and test

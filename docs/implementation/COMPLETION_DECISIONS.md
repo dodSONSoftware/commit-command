@@ -1,5 +1,7 @@
 # Commit Command completion decisions
 
+November 16 update: [current desktop workflows](../DESKTOP_UI_GUIDE.md) and [UI reconciliation/evidence](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) supersede earlier UI/default assumptions in this planning baseline. Inline repository selection, Changes ignore/editor/copy controls, shared feedback and Settings/Remotes/Activity revisions are implemented. Default `desktop-writes` is enabled; bounded clean fast-forward Pull is implemented under D-049. Historical case definitions/results remain evidence for their checkpoints; full native/accessibility/release acceptance still follows [execution status](../EXECUTION_STATUS.md).
+
 These decisions are inputs to [the implementation runbook](COMPLETION_RUNBOOK.md). Entries retain their explicit approval status. Suggested values below make the choice concrete; they are engineering proposals, not approved requirements or claims that the current app meets them. An implementer must record the selected values, owner authorization and date before exposing dependent behavior. Independently useful code/tests can proceed against explicit injected policies while runtime defaults remain unchanged.
 
 Do not ask the owner to decide implementation details already specified by the runbook. Resolve only the product/support/authority choices below. Preserve approved decisions D-040–D-048 and existing accepted write support restrictions.

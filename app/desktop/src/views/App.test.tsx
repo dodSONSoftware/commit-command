@@ -3,6 +3,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
   fireEvent,
   act,
 } from "@testing-library/react";
@@ -12,7 +13,11 @@ import { App } from "./App";
 import type { Bridge, Payload } from "../services/bridge";
 import type { Request } from "../services/request.generated";
 import type { DesktopState } from "../services/response.generated";
-import { initialState, initialBulkComposer } from "../stores/model";
+import {
+  initialState,
+  initialBulkComposer,
+  initialActivityState,
+} from "../stores/model";
 import { fixtureEntry, fixtureWorkspace } from "../testdata";
 afterEach(() => {
   cleanup();
@@ -26,6 +31,10 @@ it("announces sortable headers, persists the chosen direction and preserves sele
     name: "Select parent",
   });
   await user.click(selection);
+  await user.click(screen.getByText("View options"));
+  await user.click(
+    screen.getByRole("checkbox", { name: "Show detailed columns" }),
+  );
   const header = screen.getByRole("columnheader", { name: "Staged" });
   await user.click(screen.getByRole("button", { name: "Staged" }));
   expect(header).toHaveAttribute("aria-sort", "ascending");
@@ -83,6 +92,7 @@ it("persists compact density and sidebar visibility without losing the saved wid
   expect(
     screen.queryByRole("separator", { name: "Sidebar width" }),
   ).not.toBeInTheDocument();
+  await user.click(screen.getByText("View options"));
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Overview density" }),
     "compact",
@@ -151,9 +161,21 @@ function fake(writes = false) {
               monitor: { running: true, epoch: 1, watched: 1, degraded: null },
             },
           };
+        case "activity":
+          return {
+            kind: "activity",
+            value: {
+              items: [],
+              complete: true,
+              issues: [],
+              observed_at_ms: Date.now(),
+            },
+          };
         case "save_state":
           saved.push(request.state);
           return { kind: "done" };
+        case "batches":
+          return { kind: "batches", value: { items: [], next: null } };
         case "graph":
           return {
             kind: "graph",
@@ -227,13 +249,13 @@ it("preserves a composer draft through overview navigation and saves it", async 
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  const composer = screen.getByRole("textbox", { name: "Message" });
+  const composer = screen.getByRole("textbox", { name: "Commit message" });
   fireEvent.change(composer, { target: { value: "Draft remains mine" } });
   await userEvent.click(screen.getByRole("button", { name: "▦ Overview" }));
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
     "Draft remains mine",
   );
   await waitFor(() =>
@@ -250,7 +272,9 @@ it("disables Git actions when the host explicitly reports them unavailable", asy
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
   expect(screen.queryByRole("button", { name: "Review trust" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Stage" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: /^Stage selected/ }),
+  ).toBeDisabled();
   expect(screen.queryByText("Inspect trust & eligibility")).toBeNull();
   expect(
     requests.some((r) => r.kind === "propose" || r.kind === "review_trust"),
@@ -333,7 +357,7 @@ it("clears the removed active workspace and operation view, then loads another w
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
     target: { value: "Removed workspace draft" },
   });
   await userEvent.click(
@@ -346,7 +370,7 @@ it("clears the removed active workspace and operation view, then loads another w
   );
   await waitFor(() => {
     expect(
-      screen.getByRole("heading", { name: "Welcome" }),
+      screen.getByRole("heading", { name: "No workspace open" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("checkbox", { name: "Select parent" }),
@@ -363,15 +387,17 @@ it("clears the removed active workspace and operation view, then loads another w
   await userEvent.click(
     screen.getByRole("button", { name: /Switch to (light|dark) mode/ }),
   );
-  await userEvent.selectOptions(
-    screen.getByRole("combobox", { name: "Workspace" }),
-    "other",
+  expect(
+    screen.getByRole("heading", { name: "Saved workspaces" }),
+  ).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: /Other workspace/ }),
   );
   await screen.findByRole("checkbox", { name: "Select parent" });
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
     "Other workspace draft",
   );
   expect(
@@ -449,10 +475,10 @@ it("keeps Changes patches and previews out of History and restores the selected 
   await userEvent.click(screen.getAllByRole("button", { name: "file.txt" })[0]);
   await screen.findByText("Changes patch");
   await userEvent.click(
-    screen.getByRole("button", { name: "Read bounded working-file preview" }),
+    screen.getByRole("button", { name: "View file contents" }),
   );
   await screen.findByText("Working preview");
-  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  await userEvent.click(screen.getByRole("tab", { name: "History" }));
   expect(screen.queryByText("Changes patch")).toBeNull();
   expect(screen.queryByText("Working preview")).toBeNull();
   expect(
@@ -464,13 +490,13 @@ it("keeps Changes patches and previews out of History and restores the selected 
     await screen.findByRole("button", { name: /Historical commit/ }),
   );
   await screen.findByText("Historical patch");
-  await userEvent.click(screen.getByRole("button", { name: "Changes 1" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Changes 1" }));
   await screen.findByText("Changes patch");
   expect(screen.queryByText("Historical patch")).toBeNull();
   // A late file diff must not overwrite the restored History comparison.
   delayChanges = true;
   await userEvent.click(screen.getAllByRole("button", { name: "file.txt" })[1]);
-  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  await userEvent.click(screen.getByRole("tab", { name: "History" }));
   await screen.findByText("Historical patch");
   finishChanges!({
     kind: "diff",
@@ -509,11 +535,15 @@ it("removes selections whose source is no longer changed", async () => {
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
   await userEvent.click(
-    screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
   );
-  expect(screen.getByRole("button", { name: "Unstage" })).toBeEnabled();
   expect(
-    screen.getByRole("button", { name: "Commit · 1 file" }),
+    screen.getByRole("button", { name: /^Unstage selected/ }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Review commit… · 1 file" }),
   ).toBeInTheDocument();
   clean = true;
   await act(async () => {
@@ -521,9 +551,12 @@ it("removes selections whose source is no longer changed", async () => {
   });
   {
     expect(
-      screen.getByRole("button", { name: "Commit · 0 files" }),
+      screen.getByRole("button", { name: "Review commit… · 0 files" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unstage" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: /^Unstage selected/ }),
+    ).toBeNull();
+    expect(screen.getByText("Working tree clean")).toBeVisible();
   }
   clean = false;
   await act(async () => {
@@ -531,9 +564,13 @@ it("removes selections whose source is no longer changed", async () => {
   });
   {
     expect(
-      screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
     ).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Unstage" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /^Unstage selected/ }),
+    ).toBeDisabled();
   }
 });
 
@@ -640,16 +677,18 @@ it("keeps shared bulk messages and content policy across selection navigation an
   fireEvent.change(screen.getByLabelText("Content · parent"), {
     target: { value: "index_only" },
   });
-  fireEvent.click(screen.getByLabelText("Exclude file.txt"));
+  fireEvent.click(screen.getByLabelText(/Include file.txt/));
   await userEvent.click(screen.getByRole("button", { name: "▦ Overview" }));
   await userEvent.click(screen.getByRole("button", { name: "Bulk Commit" }));
   expect(screen.getByLabelText("Shared commit message")).toHaveValue(
     "Keep shared subject\n\nKeep body",
   );
   expect(screen.getByLabelText("Content · parent")).toHaveValue("index_only");
-  expect(screen.getByLabelText("Exclude file.txt")).toBeChecked();
+  expect(screen.getByLabelText(/Include file.txt/)).not.toBeChecked();
+  fireEvent.click(screen.getByText("Commit options · parent"));
+  fireEvent.click(screen.getByText("Manage exact path exclusions · parent"));
   fireEvent.click(
-    screen.getByRole("button", { name: "Clear path exclusions · parent" }),
+    screen.getByRole("button", { name: "Clear exclusions · parent" }),
   );
   await waitFor(
     () => {
@@ -661,13 +700,14 @@ it("keeps shared bulk messages and content policy across selection navigation an
   );
   first.unmount();
   render(<App bridge={bridge} />);
-  await screen.findByRole("checkbox", { name: "Select parent" });
+  await screen.findByRole("heading", { name: "Workspace Overview" });
   await userEvent.click(screen.getByRole("button", { name: "Bulk Commit" }));
+  await screen.findByLabelText("Shared commit message");
   expect(screen.getByLabelText("Shared commit message")).toHaveValue(
     "Keep shared subject\n\nKeep body",
   );
   expect(screen.getByLabelText("Content · parent")).toHaveValue("index_only");
-  expect(screen.getByLabelText("Exclude file.txt")).not.toBeChecked();
+  expect(screen.getByLabelText(/Include file.txt/)).toBeChecked();
 });
 
 it("keeps Cancel enabled across overlapping graph and commit reads until both settle", async () => {
@@ -703,6 +743,8 @@ it("keeps Cancel enabled across overlapping graph and commit reads until both se
     return original(request);
   };
   render(<App bridge={bridge} />);
+  await screen.findByRole("heading", { name: "Workspace Overview" });
+  await userEvent.click(screen.getAllByRole("button", { name: "parent" })[0]);
   await waitFor(() =>
     expect(Object.keys(finish).sort()).toEqual(["commit", "graph"]),
   );
@@ -722,6 +764,7 @@ it("keeps Cancel enabled across overlapping graph and commit reads until both se
     );
   });
   expect(cancel).toBeEnabled();
+  vi.mocked(bridge.cancel).mockClear();
   await userEvent.click(cancel);
   expect(bridge.cancel).toHaveBeenCalledOnce();
   expect(cancel).toBeEnabled();
@@ -840,17 +883,15 @@ it("refreshes durable bulk results after a fast native completion without replay
   render(<App bridge={bridge} />);
   await screen.findByRole("checkbox", { name: "Select parent" });
   await userEvent.click(screen.getByRole("button", { name: "Bulk Commit" }));
-  await screen.findByRole("heading", { name: /^proposed ·/ });
+  await screen.findByRole("heading", { name: /^Review prepared ·/ });
   completed = true;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3000);
   });
-  await screen.findByRole("heading", { name: /^complete ·/ });
+  await screen.findByRole("heading", { name: /^Completed ·/ });
   expect(
-    screen.getByRole("button", {
-      name: "Select unfinished worktrees for fresh review",
-    }),
-  ).toBeDisabled();
+    screen.queryByRole("button", { name: /Select .*unfinished.*for review/ }),
+  ).not.toBeInTheDocument();
   expect(
     requests.some((r) =>
       ["review_batch", "propose", "review_trust"].includes(r.kind),
@@ -869,11 +910,13 @@ it("captures the latest navigation and bulk draft on close before debounce and u
     return unsubscribe;
   };
   const { container, unmount } = render(<App bridge={bridge} />);
-  await screen.findByRole("checkbox", { name: "Select parent" });
+  await userEvent.click(
+    await screen.findByRole("checkbox", { name: "Select parent" }),
+  );
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
     target: { value: "Immediate individual draft" },
   });
   await userEvent.click(screen.getByRole("button", { name: "Bulk Commit" }));
@@ -940,8 +983,15 @@ it("keeps a historical tab and draft separate from the replacement and active in
     return request(input);
   };
   render(<App bridge={bridge} />);
+  await screen.findByRole("heading", { name: "Workspace Overview" });
+  await userEvent.click(
+    within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole(
+      "button",
+      { name: "repo" },
+    ),
+  );
   await screen.findByRole("heading", { name: "Repository unavailable" });
-  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Commit message" })).toBeNull();
   await userEvent.click(
     screen.getByText("Historical repository identities · 1"),
   );
@@ -951,9 +1001,9 @@ it("keeps a historical tab and draft separate from the replacement and active in
   await userEvent.click(
     screen.getByRole("button", { name: "Open inspected replacement" }),
   );
-  expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue(
-    "",
-  );
+  expect(
+    await screen.findByRole("textbox", { name: "Commit message" }),
+  ).toHaveValue("");
   await userEvent.click(screen.getByRole("button", { name: "▦ Overview" }));
   expect(screen.getAllByRole("checkbox", { name: "Select repo" })).toHaveLength(
     1,
@@ -1005,6 +1055,10 @@ it("shows incomplete discovery even when all known repositories are available", 
 
 it("preserves captured AI context across native review completion without replay or draft replacement", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const modalDescriptor = Object.getOwnPropertyDescriptor(
+    HTMLDialogElement.prototype,
+    "showModal",
+  );
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
     value: function (this: HTMLDialogElement) {
@@ -1122,18 +1176,20 @@ it("preserves captured AI context across native review completion without replay
     await userEvent.click(
       screen.getAllByRole("button", { name: "parent" }).at(-1)!,
     );
-    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
       target: { value: "Preserve my manual draft" },
     });
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+    await userEvent.click(screen.getByRole("button", { name: "AI Assist" }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
       "Preserve my manual draft",
     );
     expect(
@@ -1143,12 +1199,49 @@ it("preserves captured AI context across native review completion without replay
       requests.filter((r) => r.kind === "preview_ai_context"),
     ).toHaveLength(1);
   } finally {
-    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    if (modalDescriptor)
+      Object.defineProperty(
+        HTMLDialogElement.prototype,
+        "showModal",
+        modalDescriptor,
+      );
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   }
 });
 
 it("keeps scan diagnostics in troubleshooting and push planning with repository remote controls", async () => {
   const { bridge } = fake();
+  const original = bridge.request;
+  bridge.request = async (request) =>
+    request.kind === "remotes"
+      ? {
+          kind: "remotes",
+          value: {
+            branch: "refs/heads/main",
+            upstream_remote: null,
+            upstream_ref: null,
+            config_digest: "d",
+            generation: "g",
+            observed_at_ms: 1,
+            credential_helper_configured: false,
+            ssh_command_configured: false,
+            proxy_configured: false,
+            tls_verification_disabled: false,
+            issues: [],
+            remotes: [
+              {
+                name: "origin",
+                fetch: [],
+                push: [],
+                origins: [],
+                fetch_refspec_count: 0,
+                push_refspec_count: 0,
+                issues: [],
+              },
+            ],
+          },
+        }
+      : original(request);
   render(<App bridge={bridge} />);
   await screen.findByRole("checkbox", { name: "Select parent" });
   const troubleshooting = screen.getByText("Workspace troubleshooting");
@@ -1157,8 +1250,12 @@ it("keeps scan diagnostics in troubleshooting and push planning with repository 
   await userEvent.click(
     screen.getAllByRole("button", { name: "parent" }).at(-1)!,
   );
-  const remoteControls = await screen.findByRole("button", { name: "Remotes" });
+  const remoteControls = await screen.findByRole("tab", { name: "Remotes" });
   await userEvent.click(remoteControls);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Push…" })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Push…" }));
   const planner = screen.getByText("Push repositories with submodules");
   expect(planner).toBeVisible();
   expect(planner.closest(".remote-inspector")).toBe(
@@ -1169,6 +1266,16 @@ it("keeps scan diagnostics in troubleshooting and push planning with repository 
 it("opens the repository folder from its path", async () => {
   const { bridge } = fake();
   bridge.repositoryPathAction = vi.fn().mockResolvedValue(undefined);
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    const response = await original(request);
+    if (response.kind === "inventory")
+      response.value.entries[0].display_path = {
+        encoding: "utf8",
+        value: "parent",
+      };
+    return response;
+  };
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
   await userEvent.click(
@@ -1208,10 +1315,10 @@ it("selects every selectable file from none or partial selection, then clears al
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
   const all = screen.getByRole("checkbox", {
-    name: "Select all changed files",
+    name: "Include all changed files",
   });
   const files = screen
-    .getAllByRole("checkbox", { name: /^Include / })
+    .getAllByRole("checkbox", { name: /^Include .+ from / })
     .filter((checkbox) => !checkbox.hasAttribute("disabled"));
   expect(all).not.toBeChecked();
   await userEvent.click(all);
@@ -1220,7 +1327,7 @@ it("selects every selectable file from none or partial selection, then clears al
   screen
     .getAllByRole("checkbox", { name: /Include conflict.txt/ })
     .forEach((file) => expect(file).not.toBeChecked());
-  expect(screen.getByText("2 selected")).toBeInTheDocument();
+  expect(screen.getByText("2 files included")).toBeInTheDocument();
   await userEvent.click(files[0]);
   expect(all).toBePartiallyChecked();
   await userEvent.click(all);
@@ -1267,9 +1374,15 @@ it.each(["Stage", "Unstage", "Commit"] as const)(
       screen.getByRole("button", { name: "old.txt → new [Δ].txt" }),
     ).toBeVisible();
     const checkbox = (name: string) => screen.getByRole("checkbox", { name });
-    const button = (name: string) => screen.getByRole("button", { name });
-    const rename = checkbox("Include new [Δ].txt from index");
-    const working = checkbox("Include file.txt from working_tree");
+    const button = (name: string) =>
+      screen.getByRole("button", {
+        name:
+          name === "Stage" || name === "Unstage"
+            ? new RegExp(`^${name} selected`)
+            : name,
+      });
+    const rename = checkbox("Include new [Δ].txt from staged changes");
+    const working = checkbox("Include file.txt from unstaged changes");
     await userEvent.click(rename);
     expect(button("Stage")).toBeDisabled();
     await userEvent.click(button("Stage"));
@@ -1280,11 +1393,14 @@ it.each(["Stage", "Unstage", "Commit"] as const)(
     expect(requests.filter((r) => r.kind === "propose")).toHaveLength(0);
 
     if (action === "Commit") {
-      await userEvent.click(checkbox("Select all changed files"));
-      fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
-        target: { value: "Selected changes" },
-      });
-      await userEvent.click(button("Commit · 2 files"));
+      await userEvent.click(checkbox("Include all changed files"));
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Commit message" }),
+        {
+          target: { value: "Selected changes" },
+        },
+      );
+      await userEvent.click(button("Review commit… · 2 files"));
       expect(
         requests.filter((r) => r.kind === "propose").map((r) => r.request),
       ).toEqual([
@@ -1299,7 +1415,7 @@ it.each(["Stage", "Unstage", "Commit"] as const)(
       ]);
     } else {
       await userEvent.click(rename);
-      expect(screen.getByText("2 selected")).toBeVisible();
+      expect(screen.getByText("2 files included")).toBeVisible();
       await userEvent.click(button(action));
       const staging = action === "Stage";
       expect(
@@ -1320,13 +1436,18 @@ it.each(["Stage", "Unstage", "Commit"] as const)(
   },
 );
 
-it("opens the active workspace folder from the sidebar path", async () => {
+it("opens the active workspace from the main path without repeating its identity in the sidebar", async () => {
   const { bridge } = fake();
   bridge.repositoryPathAction = vi.fn().mockResolvedValue(undefined);
   render(<App bridge={bridge} />);
-  await userEvent.click(
-    await screen.findByRole("button", { name: "/tmp/project" }),
-  );
+  const path = await screen.findByRole("button", { name: "/tmp/project" });
+  expect(path.closest(".workspace-arrival")).not.toBeNull();
+  expect(path).toHaveAttribute("title", "Open folder in Finder");
+  const sidebar = document.getElementById("workspace-sidebar");
+  expect(sidebar).not.toHaveTextContent("ACTIVE WORKSPACE");
+  expect(sidebar).not.toHaveTextContent(fixtureWorkspace.name);
+  expect(sidebar?.querySelector(".repository-folder-link")).toBeNull();
+  await userEvent.click(path);
   expect(bridge.repositoryPathAction).toHaveBeenCalledWith(
     { workspace: fixtureWorkspace.id },
     "open",
@@ -1340,12 +1461,16 @@ it("commits selected files and a message without a separate trust step", async (
   expect(screen.queryByText("Trust & execution")).toBeNull();
   expect(screen.queryByText("Inspect trust & eligibility")).toBeNull();
   await userEvent.click(
-    screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
   );
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
     target: { value: "fix: selected change" },
   });
-  const commit = screen.getByRole("button", { name: "Commit · 1 file" });
+  const commit = screen.getByRole("button", {
+    name: "Review commit… · 1 file",
+  });
   expect(commit).toBeEnabled();
   await userEvent.click(commit);
   expect(requests).toContainEqual(
@@ -1377,7 +1502,7 @@ it("rounds fractional sidebar coordinates before saving layout and drafts", asyn
   };
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
     target: { value: "Preserve the draft" },
   });
   const splitter = screen.getByRole("separator", { name: "Sidebar width" });
@@ -1410,19 +1535,18 @@ it("clears a layout-save error after a successful retry", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("keeps staging and commit controls outside their scrolling content", async () => {
+it("places staging with its group and review beside the message", async () => {
   const { bridge } = fake(true);
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
-  const files = screen.getByLabelText("Changed file list");
-  const stage = screen.getByRole("button", { name: "Stage" });
-  expect(files.contains(stage)).toBe(false);
-  expect(stage.closest(".files")).toBe(files.parentElement);
-  expect(
-    stage.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).not.toBe(0);
-  const commit = screen.getByRole("button", { name: "Commit · 0 files" });
-  expect(commit.closest(".composer-content")).toBeNull();
+  const stage = screen.getByRole("button", { name: /^Stage selected/ });
+  expect(stage.closest(".file-group")).toHaveTextContent(
+    "Unstaged changes and new files",
+  );
+  const commit = screen.getByRole("button", {
+    name: "Review commit… · 0 files",
+  });
+  expect(commit.closest(".composer-content")).not.toBeNull();
   expect(commit.closest(".commit-actions")).not.toBeNull();
 });
 
@@ -1461,14 +1585,16 @@ it.each([
       screen.getByRole("checkbox", {
         name:
           action === "Stage"
-            ? "Include file.txt from working_tree"
-            : "Include file.txt from index",
+            ? "Include file.txt from unstaged changes"
+            : "Include file.txt from staged changes",
       }),
     );
-    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
       target: { value: "Keep my draft" },
     });
-    await userEvent.click(screen.getByRole("button", { name: action }));
+    await userEvent.click(
+      screen.getByRole("button", { name: new RegExp(`^${action} selected`) }),
+    );
     if (phase === "blocked") {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Could not stage files. The staging area was not changed. Fixture Git failure",
@@ -1480,11 +1606,11 @@ it.each([
     } else {
       expect(await screen.findByText("1 file staged.")).toBeVisible();
       await userEvent.click(
-        screen.getByRole("button", { name: "↻ Local refresh" }),
+        screen.getByRole("button", { name: "Refresh repository" }),
       );
       expect(screen.getByText("1 file staged.")).toBeVisible();
     }
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
       "Keep my draft",
     );
     expect(
@@ -1535,16 +1661,18 @@ it("removes obsolete saved selections without selecting their replacements or cl
   expect(
     screen.getByRole("checkbox", { name: "Select parent" }),
   ).not.toBeChecked();
-  expect(screen.getByText("1 explicitly selected")).toBeVisible();
+  expect(screen.getByText(/1 selected/)).toBeVisible();
   expect(
-    screen.getByText("Needs attention", { selector: ".metrics span" }),
+    screen.getByRole("button", { name: /Repository issues/ }),
   ).toBeVisible();
   await waitFor(() => expect(saved.at(-1)?.selected).toEqual(["child"]));
   expect(saved.at(-1)?.drafts["old-parent"]).toBe("Preserve historical draft");
   replaced = true;
-  await userEvent.click(screen.getByRole("button", { name: "↻ Rescan" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Refresh workspace" }),
+  );
   await waitFor(() =>
-    expect(screen.getByText("0 explicitly selected")).toBeVisible(),
+    expect(screen.getByText(/of .* repositories$/)).toBeVisible(),
   );
   expect(
     screen.getByRole("checkbox", { name: "Select parent/child" }),
@@ -1570,12 +1698,12 @@ it.each(["stage", "unstage"] as const)(
     );
     await userEvent.click(
       screen.getByRole("checkbox", {
-        name: `Include file.txt from ${kind === "stage" ? "working_tree" : "index"}`,
+        name: `Include file.txt from ${kind === "stage" ? "unstaged changes" : "staged changes"}`,
       }),
     );
     await userEvent.click(
       screen.getByRole("button", {
-        name: kind === "stage" ? "Stage" : "Unstage",
+        name: kind === "stage" ? /^Stage selected/ : /^Unstage selected/,
       }),
     );
     const working = kind === "stage" ? "Staging" : "Unstaging";
@@ -1583,7 +1711,7 @@ it.each(["stage", "unstage"] as const)(
     expect(screen.getByText(`${working} 1 file…`)).toBeVisible();
     expect(
       screen.getByRole("button", {
-        name: kind === "stage" ? "Unstage" : "Stage",
+        name: kind === "stage" ? /^Unstage selected/ : /^Stage selected/,
       }),
     ).toBeDisabled();
     await act(async () =>
@@ -1595,7 +1723,7 @@ it.each(["stage", "unstage"] as const)(
     expect(screen.queryByText(`${working} 1 file…`)).toBeNull();
     expect(
       screen.getByRole("button", {
-        name: kind === "stage" ? "Stage" : "Unstage",
+        name: kind === "stage" ? /^Stage selected/ : /^Unstage selected/,
       }),
     ).toBeEnabled();
   },
@@ -1647,29 +1775,35 @@ it.each(["edit", "rename"])(
       await screen.findByRole("button", { name: "parent" }),
     );
     const all = screen.getByRole("checkbox", {
-      name: "Select all changed files",
+      name: "Include all changed files",
     });
     await userEvent.click(all);
-    await userEvent.click(screen.getByRole("button", { name: "Stage" }));
-    await act(() => vi.advanceTimersByTimeAsync(3000));
-    expect(
-      screen.getByRole("checkbox", { name: "Include file.txt from index" }),
-    ).toBeChecked();
-    expect(screen.getByText("1 selected")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Unstage" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Stage selected/ }),
+    );
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(
       screen.getByRole("checkbox", {
-        name: "Include file.txt from working_tree",
+        name: "Include file.txt from staged changes",
+      }),
+    ).toBeChecked();
+    expect(screen.getByText("1 file included")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Unstage selected/ }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from unstaged changes",
       }),
     ).toBeChecked();
     if (kind === "rename") {
       expect(
         screen.getByRole("checkbox", {
-          name: "Include old.txt from working_tree",
+          name: "Include old.txt from unstaged changes",
         }),
       ).toBeChecked();
-      expect(screen.getByText("2 selected")).toBeVisible();
+      expect(screen.getByText("2 files included")).toBeVisible();
     }
   },
 );
@@ -1691,10 +1825,12 @@ it("cancels staging beside its progress indicator and waits for the operation to
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
   await userEvent.click(
     screen.getByRole("checkbox", {
-      name: "Include file.txt from working_tree",
+      name: "Include file.txt from unstaged changes",
     }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Stage" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /^Stage selected/ }),
+  );
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(typeof stageOwner).toBe("symbol");
   expect(bridge.cancel).toHaveBeenCalledWith(stageOwner);
@@ -1708,10 +1844,10 @@ it("cancels staging beside its progress indicator and waits for the operation to
     }),
   );
   expect(screen.queryByRole("button", { name: "Cancelling…" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Stage" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Stage selected/ })).toBeEnabled();
   expect(
     screen.getByRole("checkbox", {
-      name: "Include file.txt from working_tree",
+      name: "Include file.txt from unstaged changes",
     }),
   ).toBeChecked();
 });
@@ -1733,9 +1869,11 @@ it.each(["raw", "structured"])(
       await screen.findByRole("button", { name: "parent" }),
     );
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
     );
-    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
       target: { value: "fix: selected change\n\nDetailed explanation" },
     });
     if (mode === "structured")
@@ -1743,11 +1881,11 @@ it.each(["raw", "structured"])(
         screen.getByRole("button", { name: "Edit subject and body" }),
       );
     await userEvent.click(
-      screen.getByRole("button", { name: "Commit · 1 file" }),
+      screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
     expect(
       screen.getByRole("textbox", {
-        name: mode === "raw" ? "Message" : "Message subject",
+        name: mode === "raw" ? "Commit message" : "Commit message subject",
       }),
     ).toHaveValue(
       mode === "raw"
@@ -1762,13 +1900,13 @@ it.each(["raw", "structured"])(
     );
     expect(
       screen.getByRole("textbox", {
-        name: mode === "raw" ? "Message" : "Message subject",
+        name: mode === "raw" ? "Commit message" : "Commit message subject",
       }),
     ).toHaveValue("");
     if (mode === "structured")
-      expect(screen.getByRole("textbox", { name: "Message body" })).toHaveValue(
-        "",
-      );
+      expect(
+        screen.getByRole("textbox", { name: "Commit message body" }),
+      ).toHaveValue("");
     await waitFor(() => expect(saved.at(-1)?.drafts.parent).toBe(""));
   },
 );
@@ -1786,17 +1924,26 @@ it.each(["blocked", "cancelled_before_publication"])(
       await screen.findByRole("button", { name: "parent" }),
     );
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
     );
-    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
       target: { value: "Keep this draft\n\nAnd its body" },
     });
     await userEvent.click(
-      screen.getByRole("button", { name: "Commit · 1 file" }),
+      screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
       "Keep this draft\n\nAnd its body",
     );
+    if (phase === "cancelled_before_publication") {
+      const notice = screen
+        .getByText("Commit cancelled. No commit was created.")
+        .closest(".operation-feedback");
+      expect(notice).toHaveClass("cancelled");
+      expect(notice).not.toHaveClass("success");
+    }
   },
 );
 
@@ -1817,12 +1964,14 @@ it.each([false, true, "restore"] as const)(
       await screen.findByRole("button", { name: "parent" }),
     );
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
     );
-    const message = screen.getByRole("textbox", { name: "Message" });
+    const message = screen.getByRole("textbox", { name: "Commit message" });
     fireEvent.change(message, { target: { value: "draft A" } });
     await userEvent.click(
-      screen.getByRole("button", { name: "Commit · 1 file" }),
+      screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
     if (edited) fireEvent.change(message, { target: { value: "draft B" } });
     if (edited === "restore")
@@ -1926,12 +2075,14 @@ it("keeps navigation and manual drafts during late AI streaming", async () => {
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
   await userEvent.click(
-    screen.getByRole("checkbox", { name: "Include file.txt from index" }),
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
   );
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Fill with AI" })).toBeEnabled(),
+    expect(screen.getByRole("button", { name: "AI Assist" })).toBeEnabled(),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Fill with AI" }));
+  await userEvent.click(screen.getByRole("button", { name: "AI Assist" }));
   const emit = async (message: string) => {
     await waitFor(() => expect(finishPoll).toBeDefined());
     const finish = finishPoll!;
@@ -1969,7 +2120,7 @@ it("keeps navigation and manual drafts during late AI streaming", async () => {
     );
   };
   await emit("partial");
-  const message = screen.getByRole("textbox", { name: "Message" });
+  const message = screen.getByRole("textbox", { name: "Commit message" });
   expect(message).toHaveValue("partial");
   await userEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
   await emit("streamed continuation");
@@ -1980,4 +2131,1495 @@ it("keeps navigation and manual drafts during late AI streaming", async () => {
   expect(message).toHaveValue("manual draft");
   expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
   await waitFor(() => expect(saved.at(-1)?.drafts.parent).toBe("manual draft"));
+});
+
+it("shows a focused first-workspace entry and keeps it after picker cancellation", async () => {
+  const { bridge, requests } = fake();
+  const original = bridge.request;
+  bridge.request = async (request) =>
+    request.kind === "workspaces"
+      ? {
+          kind: "workspaces",
+          value: {
+            workspaces: [],
+            active: null,
+            recovery: [],
+            fetch_import_recovery: [],
+            upstream_recovery: [],
+          },
+        }
+      : original(request);
+  render(<App bridge={bridge} />);
+  await screen.findByRole("heading", { name: "No workspace open" });
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("button", { name: /sidebar/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: "▦ Overview" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Cancel current operation" }),
+  ).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Open folder…" }));
+  expect(
+    screen.getByRole("heading", { name: "No workspace open" }),
+  ).toBeInTheDocument();
+  expect(requests.some((request) => request.kind === "create")).toBe(false);
+});
+it("resumes a single saved definition directly without creating a duplicate", async () => {
+  const { bridge, requests } = fake();
+  const original = bridge.request;
+  bridge.pick = async () => ({ picker: "chosen", display: "/tmp/project" });
+  bridge.request = async (request) => {
+    if (request.kind === "workspace_folder_matches")
+      return { kind: "workspace_folder_matches", value: [fixtureWorkspace] };
+    if (request.kind === "activate") {
+      requests.push(request);
+      return { kind: "done" };
+    }
+    return original(request);
+  };
+  render(<App bridge={bridge} />);
+  await screen.findByRole("checkbox", { name: "Select parent" });
+  await userEvent.click(screen.getByRole("button", { name: "Open folder…" }));
+  expect(
+    screen.queryByRole("dialog", { name: "This folder is already saved" }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(requests).toContainEqual({ kind: "activate", workspace: "ws" }),
+  );
+  expect(requests.some((request) => request.kind === "create")).toBe(false);
+});
+it("announces restoring work while saved workspace information is pending and offers retry on failure", async () => {
+  const { bridge } = fake();
+  const original = bridge.request;
+  let fail: ((error: Error) => void) | undefined;
+  let failed = false;
+  bridge.request = async (request) => {
+    if (request.kind === "workspaces" && !failed)
+      return new Promise((_, reject) => {
+        fail = reject;
+      });
+    return original(request);
+  };
+  render(<App bridge={bridge} />);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Restoring your workspace",
+  );
+  await waitFor(() => expect(fail).toBeDefined());
+  await act(async () => {
+    failed = true;
+    fail?.(new Error("Storage busy"));
+  });
+  expect(
+    await screen.findByRole("heading", {
+      name: "Workspace information could not be loaded",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Open another folder…" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Choose another workspace" }),
+  ).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Retry opening" }));
+  expect(
+    await screen.findByRole("checkbox", { name: "Select parent" }),
+  ).toBeInTheDocument();
+});
+it("shows an empty discovery result in Tree view and offers filter clearing for hidden repositories", async () => {
+  const { bridge } = fake();
+  const original = bridge.request;
+  let empty = true;
+  bridge.request = async (request) => {
+    const payload = await original(request);
+    if (payload.kind === "inventory" && empty) payload.value.entries = [];
+    return payload;
+  };
+  render(<App bridge={bridge} />);
+  await screen.findByRole("heading", { name: "No repositories found" });
+  await userEvent.click(screen.getByRole("button", { name: "Tree" }));
+  expect(
+    screen.getByRole("heading", { name: "No repositories found" }),
+  ).toBeInTheDocument();
+  empty = false;
+  await userEvent.click(
+    screen.getByRole("button", { name: "Refresh workspace" }),
+  );
+  await screen.findByRole("checkbox", { name: "Select parent" });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Filter repositories" }),
+    { target: { value: "missing" } },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(
+    await screen.findByRole("checkbox", { name: "Select parent" }),
+  ).toBeInTheDocument();
+});
+it("keeps a missing workspace distinct from an empty repository list", async () => {
+  const { bridge } = fake();
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    const payload = await original(request);
+    if (payload.kind === "inventory")
+      payload.value.scan = {
+        complete: false,
+        issues: [
+          {
+            path: fixtureWorkspace.root,
+            error: {
+              kind: "unavailable",
+              message: "Workspace root is unavailable",
+            },
+          },
+        ],
+        skipped_caches: [],
+        progress: null,
+      };
+    return payload;
+  };
+  render(<App bridge={bridge} />);
+  expect(
+    await screen.findByRole("heading", {
+      name: "Workspace folder unavailable",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Retry workspace" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "No repositories found" }),
+  ).toBeNull();
+});
+
+it("shows recorded repositories during the owned local check and can return to saved workspaces", async () => {
+  const { bridge, requests } = fake();
+  const original = bridge.request;
+  let active = true;
+  let owner: symbol | undefined;
+  let rejectCheck: ((error: Error) => void) | undefined;
+  bridge.request = async (request, requestOwner) => {
+    if (request.kind === "scan") {
+      owner = requestOwner;
+      return new Promise((_, reject) => {
+        rejectCheck = reject;
+      });
+    }
+    if (request.kind === "close_workspace") {
+      requests.push(request);
+      active = false;
+      return { kind: "done" };
+    }
+    const result = await original(request);
+    if (result.kind === "workspaces" && !active) result.value.active = null;
+    return result;
+  };
+  bridge.cancel = vi.fn(async (cancelOwner) => {
+    expect(cancelOwner).toBe(owner);
+    rejectCheck?.(new Error("Cancelled"));
+  });
+  render(<App bridge={bridge} />);
+  expect(
+    await screen.findByRole("checkbox", { name: "Select parent" }),
+  ).toBeVisible();
+  await waitFor(() => expect(owner).toBeDefined());
+  expect(
+    screen.getByRole("region", { name: "Workspace status" }),
+  ).toHaveTextContent("Checking local repositories");
+  expect(
+    screen.getByRole("heading", { name: "Workspace Overview" }),
+  ).not.toHaveFocus();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Choose another workspace" }),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "No workspace open" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("heading", { name: "Saved workspaces" }),
+  ).toBeVisible();
+  expect(screen.queryByText(/Cancelled/)).toBeNull();
+  expect(requests).toContainEqual({ kind: "close_workspace", workspace: "ws" });
+  expect(requests.some((request) => request.kind === "remove")).toBe(false);
+});
+
+it("keeps recorded repositories usable if the opening check fails and exposes restored filters", async () => {
+  const { bridge } = fake();
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    if (request.kind === "scan") throw new Error("Drive temporarily busy");
+    const result = await original(request);
+    if (result.kind === "state") result.value.filter = "parent";
+    return result;
+  };
+  render(<App bridge={bridge} />);
+  expect(
+    await screen.findByRole("checkbox", { name: "Select parent" }),
+  ).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Displaying previously recorded information",
+  );
+  expect(screen.getByText(/Filters active: Search/)).toBeVisible();
+  expect(
+    screen.getByRole("region", { name: "Workspace status" }),
+  ).toHaveTextContent("Remote status is based on local tracking information");
+  await userEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  expect(
+    screen.getByRole("textbox", { name: "Filter repositories" }),
+  ).toHaveValue("");
+});
+
+it("selects only shown repositories, reports hidden selections, and offers the bulk review workflow", async () => {
+  const { bridge } = fake();
+  render(<App bridge={bridge} />);
+  await screen.findByRole("checkbox", { name: "Select parent" });
+  expect(screen.queryByRole("columnheader", { name: "Staged" })).toBeNull();
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Filter repositories" }),
+    { target: { value: "parent/child" } },
+  );
+  await userEvent.click(
+    screen.getByRole("checkbox", { name: "Select shown repositories" }),
+  );
+  expect(screen.getByText(/1 of 2 repositories · 1 selected/)).toBeVisible();
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Filter repositories" }),
+    { target: { value: "missing" } },
+  );
+  expect(screen.getByText(/1 selected \(1 hidden by filters\)/)).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Review bulk commit…" }),
+  );
+  expect(
+    await screen.findByRole("textbox", { name: "Shared commit message" }),
+  ).toBeVisible();
+});
+it("uses summary filters and preserves key status when switching to Tree", async () => {
+  const { bridge } = fake();
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    const result = await original(request);
+    if (result.kind === "inventory" && result.value.entries[0].status) {
+      result.value.entries[0].status.counts.untracked = 2;
+      result.value.entries[0].status.remotes = [];
+    }
+    return result;
+  };
+  render(<App bridge={bridge} />);
+  await screen.findByRole("checkbox", { name: "Select parent" });
+  await userEvent.click(screen.getByRole("button", { name: /With changes/ }));
+  expect(
+    screen.getByRole("combobox", { name: "Repository attention filter" }),
+  ).toHaveValue("modified");
+  await userEvent.click(screen.getByRole("button", { name: "Tree" }));
+  expect(screen.getByText(/2 untracked/)).toBeVisible();
+  expect(screen.getByText("○ No remote")).toBeVisible();
+});
+
+it("opens a clean repository with usable Changes navigation and no duplicate workspace card", async () => {
+  const { bridge } = fake(true);
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    const response = await original(request);
+    if (response.kind === "inventory") {
+      response.value.entries[0].status!.changes = [];
+      response.value.entries[0].status!.counts = {
+        staged: 0,
+        unstaged: 0,
+        untracked: 0,
+        conflicted: 0,
+      };
+    }
+    return response;
+  };
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  const changes = screen.getByRole("tab", { name: "Changes 0" });
+  expect(changes).toHaveAttribute("aria-selected", "true");
+  expect(
+    screen.getByText("There are no local changes to commit."),
+  ).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Workspace status" })).toBeNull();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toBeVisible();
+  expect(screen.queryByLabelText("AI generation information")).toBeNull();
+  expect(document.querySelector(".changes-grid")).not.toHaveAttribute(
+    "style",
+    expect.stringContaining("height:"),
+  );
+  fireEvent.keyDown(changes, { key: "ArrowRight" });
+  expect(screen.getByRole("tab", { name: "History" })).toHaveFocus();
+  expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+it("distinguishes file inspection from inclusion, announces loading, and labels partial diffs", async () => {
+  const { bridge, requests } = fake(true);
+  const original = bridge.request;
+  let finish: ((payload: Payload) => void) | undefined;
+  bridge.request = async (request) => {
+    if (request.kind === "diff")
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    return original(request);
+  };
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  const file = screen.getAllByRole("button", { name: "file.txt" })[0];
+  await userEvent.click(file);
+  expect(await screen.findByText("Loading file changes…")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Refresh repository" }),
+  ).toBeEnabled();
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toBeEnabled();
+  expect(file).toHaveAttribute("aria-current", "true");
+  expect(
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
+  ).not.toBeChecked();
+  await act(async () =>
+    finish?.({
+      kind: "diff",
+      value: {
+        complete: false,
+        files: [],
+        generation: "g",
+        mode: { kind: "staged" },
+        observed_at_ms: 1,
+        patch: [...new TextEncoder().encode("Partial patch")],
+      },
+    }),
+  );
+  expect(await screen.findByText("Partial patch")).toBeVisible();
+  expect(
+    screen.getByText(
+      "This diff is incomplete. Refresh the repository to try again.",
+    ),
+  ).toBeVisible();
+  expect(requests.some((request) => request.kind === "propose")).toBe(false);
+});
+
+it("discards a late working-file preview after switching to History", async () => {
+  const { bridge } = fake(true);
+  const original = bridge.request;
+  let finish: ((payload: Payload) => void) | undefined;
+  bridge.request = async (request) =>
+    request.kind === "preview"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : original(request);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  await userEvent.click(screen.getAllByRole("button", { name: "file.txt" })[0]);
+  const preview = screen.getByRole("button", { name: "View file contents" });
+  await waitFor(() =>
+    expect(preview).toHaveAttribute("aria-disabled", "false"),
+  );
+  await userEvent.click(preview);
+  await waitFor(() => expect(finish).toBeDefined());
+  await userEvent.click(screen.getByRole("tab", { name: "History" }));
+  await act(async () =>
+    finish?.({
+      kind: "preview",
+      value: {
+        binary: false,
+        bytes: [...new TextEncoder().encode("Late working contents")],
+        complete: true,
+        fingerprint: "g",
+        kind: "text",
+        path: { encoding: "utf8", value: "file.txt" },
+      },
+    }),
+  );
+  expect(screen.queryByText("Late working contents")).toBeNull();
+  expect(screen.getByRole("tabpanel")).toHaveAccessibleName("History");
+});
+it("restores the Overview zero-day filter after Activity navigation and app remount", async () => {
+  const f = fake();
+  const original = f.bridge.request;
+  f.bridge.request = async (request) => {
+    if (request.kind === "load_state" && f.saved.length)
+      return { kind: "state", value: f.saved.at(-1)! };
+    return original(request);
+  };
+  const user = userEvent.setup();
+  const view = render(<App bridge={f.bridge} />);
+  await screen.findByText("No commits in this period.");
+  await user.click(screen.getByText("Daily activity counts"));
+  await user.click(
+    screen.getByRole("checkbox", { name: "Hide days with no commits" }),
+  );
+  await waitFor(() =>
+    expect(f.saved.at(-1)?.overview_hide_zero_days).toBe(true),
+  );
+  await user.click(screen.getByRole("button", { name: "Workspace Activity" }));
+  await screen.findByRole("heading", { name: "Workspace Activity" });
+  await user.click(screen.getByRole("button", { name: /Workspace Overview/ }));
+  await screen.findByText("No commits in this period.");
+  await user.click(screen.getByText("Daily activity counts"));
+  expect(
+    screen.getByRole("checkbox", { name: "Hide days with no commits" }),
+  ).toBeChecked();
+  view.unmount();
+  render(<App bridge={f.bridge} />);
+  await screen.findByText("No commits in this period.");
+  await user.click(screen.getByText("Daily activity counts"));
+  expect(
+    screen.getByRole("checkbox", { name: "Hide days with no commits" }),
+  ).toBeChecked();
+  await user.click(
+    screen.getByRole("checkbox", { name: "Hide days with no commits" }),
+  );
+  await waitFor(() =>
+    expect(f.saved.at(-1)?.overview_hide_zero_days).toBe(false),
+  );
+});
+it("preserves Activity period, calendar day and author when opening a commit in History and returning", async () => {
+  const f = fake();
+  const original = f.bridge.request;
+  const since = Date.UTC(2024, 1, 29) / 1000;
+  f.bridge.request = async (request) => {
+    if (request.kind === "load_state")
+      return {
+        kind: "state",
+        value: {
+          ...initialState,
+          destination: "activity",
+          activity: {
+            ...initialActivityState,
+            mode: "heatmap",
+            period: "custom",
+            selected_day: "2024-02-29",
+            author: "Tester",
+            since,
+            until: since + 86399,
+          },
+        },
+      };
+    if (request.kind === "activity")
+      return {
+        kind: "activity",
+        value: {
+          items: [
+            {
+              repository: "r",
+              worktree: "parent",
+              commit: {
+                oid: { format: "sha1", hex: "1".repeat(40) },
+                subject: Array.from(
+                  new TextEncoder().encode("Activity navigation commit"),
+                ),
+                author: [],
+                committer_time: since + 1,
+              },
+            },
+          ],
+          complete: true,
+          issues: [],
+          observed_at_ms: 1,
+        },
+      };
+    return original(request);
+  };
+  render(<App bridge={f.bridge} />);
+  await screen.findByRole("heading", { name: "Workspace Overview" });
+  fireEvent.click(screen.getByRole("button", { name: "Workspace Activity" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Activity navigation commit/ }),
+  );
+  await screen.findByRole("tabpanel", { name: "History" });
+  fireEvent.click(screen.getByRole("button", { name: "Workspace Activity" }));
+  await screen.findByRole("button", { name: /Activity navigation commit/ });
+  expect(screen.getByRole("button", { name: "Calendar" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByLabelText("Activity period")).toHaveValue("custom");
+  expect(screen.getByLabelText("Activity author")).toHaveValue("Tester");
+  expect(
+    screen.getByRole("heading", { name: "Commits on February 29, 2024" }),
+  ).toBeTruthy();
+});
+
+it.each(["repositories", "activity", "bulk_commit", "operations"] as const)(
+  "starts on Overview after relaunch from %s and preserves saved workspace data",
+  async (destination) => {
+    const f = fake();
+    const original = f.bridge.request;
+    const state: DesktopState = {
+      ...initialState,
+      destination,
+      active_tab: "parent",
+      tabs: [
+        {
+          worktree: "parent",
+          view: "history",
+          filter: "",
+          source: "working_tree",
+          scroll: 0,
+        },
+      ],
+      drafts: { parent: "Preserved draft" },
+      selected: ["parent"],
+      overview_hide_zero_days: true,
+      overview_calendar_collapsed: true,
+      activity: { ...initialActivityState, author: "Saved author" },
+    };
+    f.bridge.request = async (request) =>
+      request.kind === "load_state"
+        ? { kind: "state", value: structuredClone(state) }
+        : original(request);
+    render(<App bridge={f.bridge} />);
+    await screen.findByRole("heading", { name: "Workspace Overview" });
+    expect(
+      screen.getByRole("heading", { name: "Workspace Overview" }),
+    ).not.toHaveFocus();
+    expect(
+      screen.getByRole("heading", { name: "Workspace Overview" }),
+    ).not.toHaveAttribute("tabindex");
+    expect(
+      screen.getByRole("checkbox", { name: "Select parent" }),
+    ).toBeChecked();
+    expect(
+      f.requests.some(
+        (request) =>
+          request.kind === "graph" ||
+          request.kind === "commit" ||
+          request.kind === "batches",
+      ),
+    ).toBe(false);
+    await waitFor(() =>
+      expect(f.saved.at(-1)).toMatchObject({
+        ...state,
+        repository_view: "history",
+        destination: "repositories",
+        active_tab: null,
+        overview_calendar_collapsed: false,
+      }),
+    );
+    await userEvent.click(screen.getAllByRole("button", { name: "parent" })[0]);
+    await screen.findByRole("tabpanel", { name: "History" });
+  },
+);
+
+it("uses the shared workspace page header for Operation results and keeps workspace switching on Overview", async () => {
+  const f = fake();
+  render(<App bridge={f.bridge} />);
+  await screen.findByRole("heading", { name: "Workspace Overview" });
+  expect(
+    screen.getByRole("button", { name: "Choose another workspace" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "◷ Operation results" }));
+  const heading = await screen.findByRole("heading", {
+    name: "Operation results",
+  });
+  const header = heading.closest("header")!;
+  expect(header).toHaveClass("activity-header");
+  expect(within(header).getByText("Fixture workspace")).toBeVisible();
+  expect(within(header).getByRole("button", { name: "Refresh" })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Choose another workspace" }),
+  ).toBeNull();
+  expect(screen.queryByRole("region", { name: "Workspace status" })).toBeNull();
+  expect(screen.queryByText("DURABLE CORE RECORDS")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "▦ Overview" }));
+  expect(
+    await screen.findByRole("button", { name: "Choose another workspace" }),
+  ).toBeVisible();
+});
+it("blurs Overview immediately on Refresh workspace before the local scan completes", async () => {
+  const { bridge } = fake();
+  render(<App bridge={bridge} />);
+  const refresh = await screen.findByRole("button", {
+    name: "Refresh workspace",
+  });
+  await waitFor(() => expect(refresh).toBeEnabled());
+  const original = bridge.request;
+  let finish!: (payload: Payload) => void;
+  bridge.request = (request, owner) =>
+    request.kind === "scan"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : original(request, owner);
+  fireEvent.click(refresh);
+  expect(
+    screen.getByRole("dialog", { name: "Refreshing workspace" }),
+  ).toHaveTextContent("Refreshing…");
+  await waitFor(() => expect(finish).toBeDefined());
+  const result = await original({ kind: "scan", workspace: "ws" });
+  await act(async () => finish(result));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Refreshing workspace" }),
+    ).toBeNull(),
+  );
+});
+
+it("filters file versions without clearing hidden inclusion and clears inclusion across the filter", async () => {
+  const { bridge } = fake(true);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  await userEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
+  );
+  const filter = screen.getByRole("searchbox", { name: "Find a changed file" });
+  fireEvent.change(filter, { target: { value: "missing" } });
+  expect(screen.getByText(/No matching files/)).toBeVisible();
+  expect(screen.getByText(/1 included versions hidden/)).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Review commit… · 1 file" }),
+  ).toBeDisabled();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Clear filename filter" }),
+  );
+  expect(
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
+  ).toBeChecked();
+  fireEvent.change(filter, { target: { value: "missing" } });
+  await userEvent.click(
+    screen.getByRole("button", { name: "Clear inclusion" }),
+  );
+  expect(screen.getByText("0 files included")).toBeVisible();
+});
+
+it("blurs immediately for repository refresh, supports cancellation and keeps the draft", async () => {
+  const { bridge } = fake(true);
+  const original = bridge.request;
+  let finish!: (payload: Payload) => void;
+  const cancel = vi.spyOn(bridge, "cancel");
+  bridge.request = async (request) =>
+    request.kind === "refresh"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : original(request);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+    target: { value: "Keep this draft" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh repository" }));
+  expect(
+    screen.getByRole("dialog", { name: "Repository operation" }),
+  ).toHaveAttribute("open");
+  expect(
+    within(
+      screen.getByRole("dialog", { name: "Repository operation" }),
+    ).getByText("Refreshing…"),
+  ).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Cancel operation" }),
+  );
+  expect(cancel).toHaveBeenCalledWith(expect.any(Symbol));
+  await act(async () => finish({ kind: "done" }));
+  expect(
+    screen.queryByRole("dialog", { name: "Repository operation" }),
+  ).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
+    "Keep this draft",
+  );
+});
+
+it("clears only the repository message and preserves inclusion", async () => {
+  const { bridge } = fake(true);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  const included = screen.getByRole("checkbox", {
+    name: "Include file.txt from staged changes",
+  });
+  await userEvent.click(included);
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+    target: { value: "Draft" },
+  });
+  await userEvent.click(
+    screen.getByRole("button", { name: "Clear Commit message" }),
+  );
+  expect(included).toBeChecked();
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
+    "",
+  );
+  expect(
+    screen.getByRole("button", { name: "Review commit… · 1 file" }),
+  ).toBeDisabled();
+});
+
+it("explains working-file precedence and links a confirmed commit to its exact History entry", async () => {
+  const { bridge } = fake(true);
+  const original = bridge.request;
+  const oid = "a".repeat(40);
+  bridge.request = async (request) =>
+    request.kind === "propose"
+      ? {
+          kind: "executed",
+          value: {
+            result: { phase: "complete", published: true, new_head: oid },
+          },
+        }
+      : original(request);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  await userEvent.click(
+    screen.getByRole("checkbox", { name: "Include all changed files" }),
+  );
+  expect(
+    screen.getByText(
+      /Working-file versions override staged versions for file.txt/,
+    ),
+  ).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+    target: { value: "fix: readable result\n\nDetails" },
+  });
+  await userEvent.click(
+    screen.getByRole("button", { name: "Review commit… · 1 file" }),
+  );
+  expect(await screen.findByText("Commit created.")).toBeVisible();
+  expect(
+    screen.getByText("Commit created.").closest(".operation-feedback"),
+  ).toHaveClass("success");
+  expect(screen.getByText("aaaaaaaa")).toBeVisible();
+  expect(screen.getByText(/parent · fix: readable result/)).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Open in History" }),
+  );
+  expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
+it.each([
+  ["stage", "complete"],
+  ["stage", "cancelled_before_publication"],
+  ["commit", "complete"],
+  ["commit", "cancelled_before_publication"],
+] as const)(
+  "dismisses the %s %s notification when opening Operation results",
+  async (kind, phase) => {
+    const { bridge } = fake(true);
+    const original = bridge.request;
+    bridge.request = async (request) =>
+      request.kind === "propose"
+        ? {
+            kind: "executed",
+            value: {
+              result: {
+                phase,
+                published: kind === "commit" && phase === "complete",
+              },
+            },
+          }
+        : original(request);
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from unstaged changes",
+      }),
+    );
+    if (kind === "commit")
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Commit message" }),
+        { target: { value: "fix: test result dismissal" } },
+      );
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: kind === "stage" ? /^Stage selected/ : "Review commit… · 1 file",
+      }),
+    );
+    const dismiss = await screen.findByRole("button", {
+      name: "Dismiss result",
+    });
+    const notice = dismiss.closest(".operation-feedback")!;
+    expect(notice).toBeVisible();
+    await userEvent.click(
+      within(notice as HTMLElement).getByRole("button", {
+        name: "View Operation results",
+      }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Operation results" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Dismiss result" })).toBeNull();
+    expect(document.querySelector(".operation-feedback")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "parent" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "parent",
+    );
+    expect(document.querySelector(".operation-feedback")).toBeNull();
+  },
+);
+
+it("adds an untracked file to gitignore from its row and refreshes inclusion without staging", async () => {
+  const { bridge, requests } = fake(true);
+  const original = bridge.request;
+  let ignored = false;
+  bridge.request = async (request) => {
+    if (request.kind === "ignore_untracked") {
+      requests.push(request);
+      ignored = true;
+      const updated = fixtureEntry("parent", "parent");
+      updated.status!.changes = [];
+      updated.status!.counts = {
+        staged: 0,
+        unstaged: 0,
+        untracked: 0,
+        conflicted: 0,
+      };
+      return { kind: "refreshed", value: updated };
+    }
+    const response = await original(request);
+    if (response.kind === "inventory") {
+      const status = response.value.entries[0].status!;
+      status.changes = ignored
+        ? []
+        : [{ ...status.changes[0], index: "?", worktree: "?" }];
+      status.counts = {
+        staged: 0,
+        unstaged: 0,
+        untracked: ignored ? 0 : 1,
+        conflicted: 0,
+      };
+    }
+    return response;
+  };
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  await userEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from unstaged changes",
+    }),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Add file.txt to .gitignore" }),
+  );
+  expect(
+    await screen.findByText(
+      "Added file.txt to .gitignore. The file remains on disk.",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Add file.txt to .gitignore" }),
+  ).toBeNull();
+  expect(screen.getByText("0 files included")).toBeVisible();
+  expect(requests).toContainEqual({
+    kind: "ignore_untracked",
+    workspace: "ws",
+    worktree: "parent",
+    path: { encoding: "utf8", value: "file.txt" },
+  });
+  expect(requests.some((request) => request.kind === "propose")).toBe(false);
+});
+it("offers no ignore action for tracked files", async () => {
+  const { bridge } = fake(true);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  expect(
+    screen.queryByRole("button", { name: /^Add .* to \.gitignore$/ }),
+  ).toBeNull();
+});
+
+it("toggles staged and working previews independently without changing commit inclusion", async () => {
+  const { bridge } = fake(true);
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  const staged = screen.getByRole("checkbox", {
+    name: "Include file.txt from staged changes",
+  });
+  await userEvent.click(staged);
+  const files = screen.getAllByRole("button", { name: "file.txt" });
+  const pane = screen.getByLabelText("File changes and contents");
+  expect(within(pane).getByText("No file selected")).toBeVisible();
+  await userEvent.click(files[0]);
+  expect(files[0]).toHaveAttribute("aria-current", "true");
+  await userEvent.click(files[1]);
+  expect(files[0]).not.toHaveAttribute("aria-current");
+  expect(files[1]).toHaveAttribute("aria-current", "true");
+  await userEvent.click(files[1]);
+  expect(within(pane).getByText("No file selected")).toBeVisible();
+  expect(
+    screen.queryByRole("group", { name: "File inspection view" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Copy filename file.txt" }),
+  ).toBeNull();
+  expect(staged).toBeChecked();
+  await userEvent.click(files[0]);
+  await userEvent.click(files[0]);
+  expect(within(pane).getByText("No file selected")).toBeVisible();
+  expect(staged).toBeChecked();
+});
+
+it.each(["diff", "preview"] as const)(
+  "does not restore a %s that finishes after its file is toggled off",
+  async (kind) => {
+    const { bridge } = fake(true);
+    const original = bridge.request;
+    let finish: ((payload: Payload) => void) | undefined;
+    bridge.request = async (request) =>
+      request.kind === kind
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : original(request);
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    const file = screen.getAllByRole("button", { name: "file.txt" })[0];
+    await userEvent.click(file);
+    if (kind === "preview") {
+      const contents = screen.getByRole("button", {
+        name: "View file contents",
+      });
+      await waitFor(() =>
+        expect(contents).toHaveAttribute("aria-disabled", "false"),
+      );
+      await userEvent.click(contents);
+    }
+    await waitFor(() => expect(finish).toBeDefined());
+    await userEvent.click(file);
+    expect(screen.getByText("No file selected")).toBeVisible();
+    await act(async () =>
+      finish?.(
+        kind === "diff"
+          ? {
+              kind: "diff",
+              value: {
+                complete: true,
+                files: [],
+                generation: "g",
+                mode: { kind: "staged" },
+                observed_at_ms: 1,
+                patch: [...new TextEncoder().encode("Late file data")],
+              },
+            }
+          : {
+              kind: "preview",
+              value: {
+                binary: false,
+                bytes: [...new TextEncoder().encode("Late file data")],
+                complete: true,
+                fingerprint: "g",
+                kind: "text",
+                path: { encoding: "utf8", value: "file.txt" },
+              },
+            },
+      ),
+    );
+    expect(screen.queryByText("Late file data")).toBeNull();
+    expect(screen.getByText("No file selected")).toBeVisible();
+    expect(screen.getByLabelText("File changes and contents")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+  },
+);
+
+it.each([false, true])(
+  "inspects and toggles an ignored file in the middle pane (binary: %s)",
+  async (binary) => {
+    const { bridge, requests } = fake(true);
+    const original = bridge.request;
+    bridge.request = async (request) => {
+      if (request.kind === "ignored_files")
+        return {
+          kind: "ignored_files",
+          value: {
+            paths: [{ encoding: "utf8", value: "local.log" }],
+            complete: true,
+            next: null,
+          },
+        };
+      if (
+        request.kind === "preview" &&
+        request.path.encoding === "utf8" &&
+        request.path.value === "local.log"
+      ) {
+        requests.push(request);
+        return {
+          kind: "preview",
+          value: {
+            path: request.path,
+            binary,
+            bytes: binary
+              ? [0]
+              : [...new TextEncoder().encode("Ignored file contents")],
+            fingerprint: "ignored",
+            kind: "regular",
+            complete: true,
+          },
+        };
+      }
+      return original(request);
+    };
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    await userEvent.click(
+      screen.getByText("Ignored files", { selector: "summary" }),
+    );
+    const ignored = await screen.findByRole("button", {
+      name: "Inspect ignored file local.log",
+    });
+    await userEvent.click(ignored);
+    expect(
+      await screen.findByText(
+        binary
+          ? "Binary file — text preview unavailable."
+          : "Ignored file contents",
+      ),
+    ).toBeVisible();
+    expect(ignored).toHaveAttribute("aria-current", "true");
+    expect(
+      screen.getByRole("button", { name: "Copy filename local.log" }),
+    ).toBeVisible();
+    expect(screen.getByText("0 files included")).toBeVisible();
+    expect(
+      requests.some(
+        (request) =>
+          request.kind === "diff" &&
+          request.path?.encoding === "utf8" &&
+          request.path.value === "local.log",
+      ),
+    ).toBe(false);
+    await userEvent.click(ignored);
+    expect(screen.getByText("No file selected")).toBeVisible();
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "file.txt" })[0],
+    );
+    expect(ignored).not.toHaveAttribute("aria-current");
+    expect(
+      requests.some(
+        (request) =>
+          request.kind === "unignore_path" || request.kind === "propose",
+      ),
+    ).toBe(false);
+  },
+);
+
+it.each([false, true])(
+  "unstages only its staged row, including rename endpoints (rename: %s)",
+  async (rename) => {
+    const { bridge, requests } = fake(true);
+    const original = bridge.request;
+    bridge.request = async (request) => {
+      const response = await original(request);
+      if (response.kind === "inventory") {
+        const status = response.value.entries[0].status!;
+        const change = status.changes[0];
+        if (rename) {
+          change.index = "R";
+          change.original_path = { encoding: "utf8", value: "old.txt" };
+        }
+        status.changes.push({
+          ...change,
+          path: { encoding: "utf8", value: "other.txt" },
+          original_path: null,
+          index: "M",
+          worktree: ".",
+        });
+      }
+      return response;
+    };
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Include other.txt from staged changes",
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Unstage file.txt" }),
+    );
+    await waitFor(() =>
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          kind: "propose",
+          request: expect.objectContaining({ kind: "unstage" }),
+        }),
+      ),
+    );
+    const request = requests.find((r) => r.kind === "propose");
+    expect(request).toMatchObject({
+      kind: "propose",
+      workspace: "ws",
+      worktree: "parent",
+      request: {
+        kind: "unstage",
+        paths: rename
+          ? [
+              { encoding: "utf8", value: "old.txt" },
+              { encoding: "utf8", value: "file.txt" },
+            ]
+          : [{ encoding: "utf8", value: "file.txt" }],
+      },
+    });
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include other.txt from staged changes",
+      }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from unstaged changes",
+      }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
+    ).not.toBeChecked();
+  },
+);
+
+it.each([false, true])(
+  "stages only its working row, including rename endpoints (rename: %s)",
+  async (rename) => {
+    const { bridge, requests } = fake(true);
+    const original = bridge.request;
+    bridge.request = async (request) => {
+      const response = await original(request);
+      if (response.kind === "inventory") {
+        const status = response.value.entries[0].status!;
+        const change = status.changes[0];
+        if (rename) {
+          change.worktree = "R";
+          change.original_path = { encoding: "utf8", value: "old.txt" };
+        }
+        status.changes.push({
+          ...change,
+          path: { encoding: "utf8", value: "other.txt" },
+          original_path: null,
+          index: ".",
+          worktree: "M",
+        });
+      }
+      return response;
+    };
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Include other.txt from unstaged changes",
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Stage file.txt" }),
+    );
+    await waitFor(() =>
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          kind: "propose",
+          request: expect.objectContaining({ kind: "stage" }),
+        }),
+      ),
+    );
+    const request = requests.find((r) => r.kind === "propose");
+    expect(request).toMatchObject({
+      kind: "propose",
+      workspace: "ws",
+      worktree: "parent",
+      request: {
+        kind: "stage",
+        paths: rename
+          ? [
+              { encoding: "utf8", value: "old.txt" },
+              { encoding: "utf8", value: "file.txt" },
+            ]
+          : [{ encoding: "utf8", value: "file.txt" }],
+      },
+    });
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include other.txt from unstaged changes",
+      }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from unstaged changes",
+      }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from staged changes",
+      }),
+    ).not.toBeChecked();
+  },
+);
+
+it.each(["complete", "cancelled_before_publication", "blocked"])(
+  "clears inspection and inclusion only after a completed commit (%s)",
+  async (phase) => {
+    const { bridge, saved } = fake(true);
+    const original = bridge.request;
+    bridge.request = async (request) =>
+      request.kind === "propose"
+        ? {
+            kind: "executed",
+            value: { result: { phase, published: phase === "complete" } },
+          }
+        : original(request);
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    const file = screen.getAllByRole("button", { name: "file.txt" })[0];
+    await userEvent.click(file);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Include all changed files" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+      target: { value: "Commit selected content" },
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Review commit… · 1 file" }),
+    );
+    if (phase === "complete") {
+      expect(await screen.findByText("Commit created.")).toBeVisible();
+      expect(screen.getByText("No file selected")).toBeVisible();
+      expect(
+        screen.queryByRole("group", { name: "File inspection view" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Copy filename file.txt" }),
+      ).toBeNull();
+      expect(
+        screen.getByRole("checkbox", { name: "Include all changed files" }),
+      ).not.toBeChecked();
+      expect(
+        screen.getByRole("checkbox", {
+          name: "Include file.txt from staged changes",
+        }),
+      ).not.toBeChecked();
+      expect(
+        screen.getByRole("checkbox", {
+          name: "Include file.txt from unstaged changes",
+        }),
+      ).not.toBeChecked();
+      expect(file).not.toHaveAttribute("aria-current");
+      expect(
+        screen.getByRole("textbox", { name: "Commit message" }),
+      ).toHaveValue("");
+      await waitFor(() =>
+        expect(
+          saved.at(-1)?.tabs.find((tab) => tab.worktree === "parent")?.path,
+        ).toBeNull(),
+      );
+    } else {
+      if (phase === "blocked")
+        expect(
+          await screen.findByText(
+            /Error: Could not create the commit\. No commit was created\./,
+          ),
+        ).toBeVisible();
+      else await screen.findByText("Commit cancelled. No commit was created.");
+      expect(file).toHaveAttribute("aria-current", "true");
+      expect(
+        screen.getByRole("checkbox", { name: "Include all changed files" }),
+      ).toBeChecked();
+      expect(
+        screen.getByRole("textbox", { name: "Commit message" }),
+      ).toHaveValue("Commit selected content");
+    }
+  },
+);
+
+it.each(["cancelled_before_publication", "blocked"])(
+  "refreshes before a fresh review and never loops automatically (retry: %s)",
+  async (retryPhase) => {
+    const { bridge, requests } = fake(true);
+    const original = bridge.request;
+    let attempts = 0;
+    let finishRefresh: ((payload: Payload) => void) | undefined;
+    bridge.request = async (request) => {
+      if (request.kind === "propose") {
+        requests.push(request);
+        attempts++;
+        return {
+          kind: "executed",
+          value: {
+            result: {
+              phase: attempts === 1 ? "blocked" : retryPhase,
+              published: false,
+              reason: "StaleReview: Selected working content changed",
+            },
+          },
+        };
+      }
+      if (request.kind === "refresh") {
+        requests.push(request);
+        return new Promise((resolve) => {
+          finishRefresh = resolve;
+        });
+      }
+      return original(request);
+    };
+    render(<App bridge={bridge} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Include file.txt from unstaged changes",
+      }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+      target: { value: "Original message" },
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Review commit… · 1 file" }),
+    );
+    expect(await screen.findByText("File changed since review")).toBeVisible();
+    expect(
+      screen.getByText(/A selected file changed while you were reviewing it/),
+    ).toBeVisible();
+    expect(screen.queryByText(/StaleReview:/)).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+      target: { value: "Updated message" },
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Refresh and review again" }),
+    );
+    expect(await screen.findByText("Refreshing repository…")).toBeVisible();
+    expect(attempts).toBe(1);
+    const updated = fixtureEntry("parent", "parent");
+    updated.status!.changes.push({
+      ...updated.status!.changes[0],
+      path: { encoding: "utf8", value: "unrelated.txt" },
+    });
+    await act(async () =>
+      finishRefresh?.({ kind: "refreshed", value: updated }),
+    );
+    expect(
+      await screen.findByText(
+        /Repository refreshed. Inspect the updated file contents/,
+      ),
+    ).toBeVisible();
+    expect(attempts).toBe(1);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Review commit… · 1 file" }),
+    );
+    await waitFor(() => expect(attempts).toBe(2));
+    const proposals = requests.filter((r) => r.kind === "propose");
+    expect(proposals[1]).toMatchObject({
+      request: {
+        kind: "commit",
+        message: "Updated message",
+        selected: [
+          {
+            path: { encoding: "utf8", value: "file.txt" },
+            source: "working_tree",
+          },
+        ],
+      },
+    });
+    if (retryPhase === "blocked")
+      expect(
+        await screen.findByRole("button", { name: "Refresh and review again" }),
+      ).toBeVisible();
+    else
+      expect(
+        await screen.findByText("Commit cancelled. No commit was created."),
+      ).toBeVisible();
+    expect(attempts).toBe(2);
+    expect(requests.some((r) => r.kind === "execute_reviewed_operation")).toBe(
+      false,
+    );
+  },
+);
+
+it("does not retry a commit when refresh finds its selected file is no longer changed", async () => {
+  const { bridge, requests } = fake(true);
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    if (request.kind === "propose") {
+      requests.push(request);
+      return {
+        kind: "executed",
+        value: {
+          result: {
+            phase: "blocked",
+            published: false,
+            reason: "StaleReview: Selected working content changed",
+          },
+        },
+      };
+    }
+    if (request.kind === "refresh") {
+      const updated = fixtureEntry("parent", "parent");
+      updated.status!.changes = [];
+      return { kind: "refreshed", value: updated };
+    }
+    return original(request);
+  };
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  await userEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from unstaged changes",
+    }),
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), {
+    target: { value: "Keep my draft" },
+  });
+  await userEvent.click(
+    screen.getByRole("button", { name: "Review commit… · 1 file" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Refresh and review again" }),
+  );
+  expect(
+    await screen.findByText(
+      /The selected files or their staged\/working versions are no longer available/,
+    ),
+  ).toBeVisible();
+  expect(requests.filter((r) => r.kind === "propose")).toHaveLength(1);
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
+    "Keep my draft",
+  );
+});
+
+it("keeps the selected repository view when opening and switching repositories", async () => {
+  const { bridge, saved } = fake();
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Remotes" }));
+  await userEvent.click(
+    within(document.querySelector(".repo-navigation") as HTMLElement).getByRole(
+      "button",
+      { name: /^child/ },
+    ),
+  );
+  expect(screen.getByRole("tab", { name: "Remotes" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await userEvent.click(screen.getByRole("tab", { name: "History" }));
+  const tabs = screen.getByRole("navigation", { name: "Open tabs" });
+  await userEvent.click(within(tabs).getByRole("button", { name: "parent" }));
+  expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+  await userEvent.click(within(tabs).getByRole("button", { name: "child" }));
+  expect(screen.getByRole("tab", { name: /^Changes/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await waitFor(() => expect(saved.at(-1)?.repository_view).toBe("changes"));
+  expect(saved.at(-1)?.tabs.every((tab) => tab.view === "changes")).toBe(true);
 });

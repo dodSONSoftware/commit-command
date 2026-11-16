@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { value, type Bridge, type Payload } from "../services/bridge";
+import { commitIdentity } from "./HistoryInspector";
 import { bytes } from "../stores/model";
 type GraphPage = Extract<Payload, { kind: "graph" }>["value"];
 type GraphRow = GraphPage["rows"][number];
@@ -12,7 +13,7 @@ export function GraphLines({ row }: { row: GraphRow }) {
     <svg
       className="commit-graph"
       width={Math.max(row.before.length, row.after.length, 1) * 18 + 12}
-      height={34}
+      height={64}
       aria-hidden="true"
     >
       {row.before.map((id, lane) => {
@@ -23,7 +24,7 @@ export function GraphLines({ row }: { row: GraphRow }) {
             x1={x(lane)}
             y1={0}
             x2={x(next)}
-            y2={34}
+            y2={64}
             stroke={color(lane)}
             strokeWidth={2}
           />
@@ -39,17 +40,19 @@ export function GraphLines({ row }: { row: GraphRow }) {
           strokeWidth={2}
         />
       )}
-      {row.commit.parents.map((parent) => (
-        <line
-          key={parent.hex}
-          x1={x(row.lane)}
-          y1={12}
-          x2={x(row.after.findIndex((id) => id.hex === parent.hex))}
-          y2={34}
-          stroke={color(row.lane)}
-          strokeWidth={2}
-        />
-      ))}
+      {row.commit.parents
+        .filter((parent) => row.after.some((id) => id.hex === parent.hex))
+        .map((parent) => (
+          <line
+            key={parent.hex}
+            x1={x(row.lane)}
+            y1={12}
+            x2={x(row.after.findIndex((id) => id.hex === parent.hex))}
+            y2={64}
+            stroke={color(row.lane)}
+            strokeWidth={2}
+          />
+        ))}
       <circle cx={x(row.lane)} cy={12} r={4} fill={color(row.lane)} />
     </svg>
   );
@@ -60,8 +63,10 @@ export function HistoryGraph({
   workspace,
   worktree,
   selected,
+  head,
   reference,
   onReference,
+  onRefresh,
   onSelect,
 }: {
   bridge: Bridge;
@@ -69,8 +74,10 @@ export function HistoryGraph({
   workspace: string;
   worktree: string;
   selected?: string | null;
+  head?: string | null;
   reference: string;
   onReference: (reference: string) => void;
+  onRefresh?: () => void;
   onSelect: (oid: string) => void;
 }) {
   const [page, setPage] = useState<GraphPage | null>(null);
@@ -81,11 +88,40 @@ export function HistoryGraph({
   const viewport = useRef<HTMLDivElement>(null);
   const selectedIndex =
     page?.rows.findIndex((r) => r.commit.oid.hex === selected) ?? -1;
+  const focusTarget = useRef<string | null>(null);
+  const mounted = useRef(true);
   useEffect(() => {
-    if (selectedIndex >= 0 && viewport.current)
-      viewport.current.scrollTop = selectedIndex * 34;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (selectedIndex < 0 || !viewport.current) return;
+    const element = viewport.current;
+    const top = selectedIndex * 64;
+    if (
+      top < element.scrollTop ||
+      top + 64 > element.scrollTop + element.clientHeight
+    ) {
+      element.scrollTop = Math.max(
+        0,
+        top - Math.max(0, element.clientHeight - 64),
+      );
+      setScroll(element.scrollTop);
+    }
   }, [selectedIndex]);
-  const first = Math.max(0, Math.floor(scroll / 34) - 8);
+  useEffect(() => {
+    if (!focusTarget.current) return;
+    const button = viewport.current?.querySelector<HTMLButtonElement>(
+      `[data-oid="${focusTarget.current}"]`,
+    );
+    if (button) {
+      button.focus({ preventScroll: true });
+      focusTarget.current = null;
+    }
+  });
+  const first = Math.max(0, Math.floor(scroll / 64) - 8);
 
   const scope = reference
     ? { kind: "reference" as const, reference }
@@ -134,22 +170,23 @@ export function HistoryGraph({
         }),
         "graph",
       );
+      if (!mounted.current) return;
       setPage({ ...next, rows: [...page.rows, ...next.rows] });
       setError("");
     } catch (e) {
-      setError(String(e));
+      if (mounted.current) setError(String(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
   return (
     <div className="history-list">
       <div className="section-title">
-        <h2>Local commit history</h2>
-        <span className="muted">Actual parent relationships</span>
+        <h2>History</h2>
+        <span className="muted">Commits stored on this computer</span>
       </div>
       <label>
-        History reference
+        Show history for
         <select
           aria-label="History reference"
           value={reference}
@@ -160,7 +197,13 @@ export function HistoryGraph({
             .filter((r) => r.object_type === "commit" || r.peeled)
             .map((r) => (
               <option key={r.name} value={r.name}>
-                {r.name}
+                {r.name.startsWith("refs/heads/")
+                  ? `Branch · ${r.name.slice(11)}`
+                  : r.name.startsWith("refs/tags/")
+                    ? `Tag · ${r.name.slice(10)}`
+                    : r.name.startsWith("refs/remotes/")
+                      ? `Cached remote branch · ${r.name.slice(13)}`
+                      : r.name}
               </option>
             ))}
         </select>
@@ -168,48 +211,124 @@ export function HistoryGraph({
       <button
         disabled={busy}
         onClick={() => {
+          if (onRefresh) {
+            onRefresh();
+            return;
+          }
           setBusy(true);
           setPage(null);
+          setError("");
+          setScroll(0);
+          if (viewport.current) viewport.current.scrollTop = 0;
           setRevision(revision + 1);
         }}
       >
-        Reload graph
+        {error ? "Retry history" : "Refresh history"}
       </button>
       {error && <p role="alert">{error}</p>}
       {page?.shallow_boundaries.length ? (
         <p className="muted">
-          Shallow history boundaries are present; missing parents are not
-          fabricated.
+          This is a shallow clone. Earlier commits may not be available locally.
         </p>
       ) : null}
       <div
         className="graph-viewport"
         ref={viewport}
         aria-label="Commit graph"
+        onKeyDown={(event) => {
+          if (
+            !page?.rows.length ||
+            !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+          )
+            return;
+          event.preventDefault();
+          const current = page.rows.findIndex(
+            (r) =>
+              r.commit.oid.hex ===
+              (event.target as HTMLElement).closest<HTMLButtonElement>(
+                "[data-oid]",
+              )?.dataset.oid,
+          );
+          const index =
+            event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? page.rows.length - 1
+                : Math.max(
+                    0,
+                    Math.min(
+                      page.rows.length - 1,
+                      (current < 0 ? 0 : current) +
+                        (event.key === "ArrowDown" ? 1 : -1),
+                    ),
+                  );
+          const oid = page.rows[index].commit.oid.hex;
+          focusTarget.current = oid;
+          const top = index * 64;
+          const element = event.currentTarget;
+          if (
+            top < element.scrollTop ||
+            top + 64 > element.scrollTop + element.clientHeight
+          ) {
+            element.scrollTop = top;
+            setScroll(top);
+          }
+          onSelect(oid);
+        }}
         onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
       >
         <div
           style={{
-            height: (page?.rows.length ?? 0) * 34,
+            height: (page?.rows.length ?? 0) * 64,
             position: "relative",
           }}
         >
-          <div style={{ position: "absolute", top: first * 34, width: "100%" }}>
+          <div style={{ position: "absolute", top: first * 64, width: "100%" }}>
             {page?.rows.slice(first, first + 40).map((row) => (
               <button
                 className={`commit-row ${selected === row.commit.oid.hex ? "selected" : ""}`}
                 aria-pressed={selected === row.commit.oid.hex}
+                data-oid={row.commit.oid.hex}
+                tabIndex={
+                  selected
+                    ? selected === row.commit.oid.hex
+                      ? 0
+                      : -1
+                    : row === page.rows[0]
+                      ? 0
+                      : -1
+                }
                 key={row.commit.oid.hex}
                 onClick={() => onSelect(row.commit.oid.hex)}
               >
                 <GraphLines row={row} />
-                <code>{row.commit.oid.hex.slice(0, 8)}</code>
-                <span>{bytes(row.commit.message).split("\n")[0]}</span>
-                <small>
-                  {new Date(
-                    row.commit.committer_time * 1000,
-                  ).toLocaleDateString()}
-                </small>
+                <span className="commit-row-text">
+                  <strong>
+                    {bytes(row.commit.message).split("\n")[0] ||
+                      "Untitled commit"}
+                  </strong>
+                  <small>
+                    {commitIdentity(row.commit.author)} ·{" "}
+                    {new Date(
+                      row.commit.committer_time * 1000,
+                    ).toLocaleDateString()}{" "}
+                    · {row.commit.oid.hex.slice(0, 8)}
+                  </small>
+                  <span className="commit-decorations">
+                    {head === row.commit.oid.hex && (
+                      <span>HEAD · Current checkout</span>
+                    )}
+                    {page.references
+                      .filter(
+                        (r) => (r.peeled ?? r.oid).hex === row.commit.oid.hex,
+                      )
+                      .map((r) => (
+                        <span key={r.name}>
+                          {r.name.replace(/^refs\/(heads|tags|remotes)\//, "")}
+                        </span>
+                      ))}
+                  </span>
+                </span>
               </button>
             ))}
           </div>
@@ -217,11 +336,25 @@ export function HistoryGraph({
       </div>
       {page?.next && (
         <button disabled={busy} onClick={() => void act(more)}>
-          Load more
+          {busy ? "Loading older commits…" : "Load older commits"}
         </button>
       )}
-      {page?.rows.length === 0 && <p>No local commits yet.</p>}
-      {!page && !error && <p>Loading graph…</p>}
+      {page && (
+        <p className="muted">
+          {page.rows.length} commits loaded
+          {page.next
+            ? " · Older commits available"
+            : " · End of available local history"}
+        </p>
+      )}
+      {page?.rows.length === 0 && (
+        <p>
+          {reference
+            ? "No local commits found for this reference."
+            : "No local commits yet."}
+        </p>
+      )}
+      {!page && !error && <p>Loading history…</p>}
     </div>
   );
 }

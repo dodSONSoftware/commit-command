@@ -1,29 +1,44 @@
+import { CopyFileName } from "./CopyFileName";
+import { RepositoryPaneDivider } from "./RepositoryPaneDivider";
+import { RefreshingOverlay } from "./RefreshingOverlay";
+import { OverviewActivity } from "./OverviewActivity";
+import { RepositoryWorkingState } from "./RepositoryWorkingState";
+import { activityDateRange } from "./WorkspaceActivity";
 import { AppPreferencesProvider } from "./AppPreferences";
 import {
   changeRows,
   actionSelection,
   pathKey,
 } from "../stores/changeSelection";
-import { writeFeedback } from "../services/writeFeedback";
+import {
+  StaleCommitReviewError,
+  writeFeedback,
+} from "../services/writeFeedback";
 import { WorkingStatus } from "./WorkingStatus";
+import { IgnoredFiles } from "./IgnoredFiles";
 import { FileStatus } from "./FileStatus";
+import { WorkspaceChooser } from "./WorkspaceChooser";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { SettingsLauncher } from "./SettingsLauncher";
 import { RepositoryIcon } from "./RepositoryIcon";
 import { ThemeToggle } from "./ThemeToggle";
+import { UnifiedDiff } from "./UnifiedDiff";
 import { CommitMessageEditor } from "./CommitMessageEditor";
 import { AiCommitFill } from "./AiCommitFill";
 import { AiSettings } from "./AiSettings";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
   type ReactNode,
 } from "react";
-import type { Bridge } from "../services/bridge";
+import type { Bridge, Payload } from "../services/bridge";
 import { ApplicationBrand } from "./ApplicationBrand";
 import { PushDependencyPlanner } from "./PushDependencyPlanner";
 import { value } from "../services/bridge";
@@ -34,7 +49,6 @@ import type {
   BulkComposerState,
   Diff,
   NativePath,
-  Commit as CommitDetail,
   RecoveryNotice,
   ScanSummary,
   RemoteRecoveryNotice,
@@ -53,6 +67,8 @@ import {
   repoName,
   toggleSelection,
   openTab,
+  repositoryView,
+  normalizeRepositoryViews,
   updateTab,
   filtered,
   overviewStatus,
@@ -68,6 +84,7 @@ import {
 } from "../stores/model";
 import { WorkspaceActivity } from "./WorkspaceActivity";
 import { HistoryGraph } from "./HistoryGraph";
+import { HistoryInspector } from "./HistoryInspector";
 import { BulkCommit } from "./BulkCommit";
 import { scanIsContinuing, WorkspaceScanStatus } from "./WorkspaceScanStatus";
 import { RepositoryIdentityRecovery } from "./RepositoryIdentityRecovery";
@@ -91,21 +108,59 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const [uiScale, setUiScale] = useState(100);
   const [bulkComposer, setBulkComposer] =
     useState<BulkComposerState>(initialBulkComposer);
+  const [checking, setChecking] = useState(false);
   const [pendingActions, setPendingActions] = useState(0);
-  const busy = pendingActions > 0;
+  const busy = pendingActions > 0 || checking;
   const [error, setError] = useState("");
   const [writeNotice, setWriteNotice] = useState<{
+    tone: "success" | "cancelled";
     message: string;
     workspace: string;
     worktree: string;
+    commit?: { subject: string; oid?: string; completed: boolean };
   } | null>(null);
   const [closing, setClosing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [checkedWorkspace, setCheckedWorkspace] = useState<string | null>(null);
+  const returningToChooser = useRef(false);
+  const [canReturn, setCanReturn] = useState(false);
+  const openingTask = useRef<{
+    owner: symbol;
+    promise: Promise<Payload>;
+  } | null>(null);
+  const [attemptedWorkspace, setAttemptedWorkspace] = useState<{
+    name: string;
+    path: string;
+  } | null>(null);
+  const [opening, setOpening] = useState("Restoring your workspace…");
+  const [startupFailed, setStartupFailed] = useState(false);
+  const [loadStage, setLoadStage] = useState<
+    "workspaces" | "presentation" | "inventory" | "opening" | "picker"
+  >("workspaces");
+  const [pendingFolder, setPendingFolder] = useState<{
+    picker: string;
+    display: string;
+    matches: Workspace[];
+  } | null>(null);
+  const [manageWorkspaces, setManageWorkspaces] = useState(false);
   const [monitor, setMonitor] = useState("Not monitoring");
   const attention = nav.attention ?? "all";
-  const [showOperations, setShowOperations] = useState(false);
-  const [showActivity, setShowActivity] = useState(false);
-  const [showBulk, setShowBulk] = useState(false);
+  const showOperations = nav.destination === "operations";
+  const showActivity = nav.destination === "activity";
+  const showBulk = nav.destination === "bulk_commit";
+  function destination(next: DesktopState["destination"], active: boolean) {
+    setNav((current) =>
+      active
+        ? { ...current, destination: next }
+        : current.destination === next
+          ? { ...current, destination: "repositories" }
+          : current,
+    );
+  }
+  const setShowOperations = (active: boolean) =>
+    destination("operations", active);
+  const setShowActivity = (active: boolean) => destination("activity", active);
+  const setShowBulk = (active: boolean) => destination("bulk_commit", active);
   const [writeBusy, setWriteBusy] = useState(false);
   const [writesEnabled, setWritesEnabled] = useState(false);
   const [recovery, setRecovery] = useState<RecoveryNotice[]>([]);
@@ -148,7 +203,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         drafts: { ...current.drafts, [id]: message },
       }));
     },
-    [],
+    [setNav],
   );
   function beginDraftUpdate(id: string, scope: string | null) {
     let revision = draftRevisions.current.get(id) ?? 0;
@@ -166,9 +221,17 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     };
   }
   const loaded = useRef(false);
+  const startOnOverview = useRef(true);
   const polling = useRef(false);
   const seenWriteRevision = useRef(0);
   const [resultsRevision, setResultsRevision] = useState(0);
+  const [overviewRevision, setOverviewRevision] = useState(0);
+  const [refreshingOverview, setRefreshingOverview] = useState(false);
+  const subscribeSettings = useCallback(
+    (show: () => void) =>
+      bridge.onSettingsRequested?.(show) ?? Promise.resolve(() => {}),
+    [bridge],
+  );
   const latest = useRef(nav);
   const latestBulk = useRef(bulkComposer);
   useEffect(() => {
@@ -216,21 +279,40 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       unsubscribe?.();
     };
   }, [bridge]);
+  const matchDialog = useRef<HTMLDialogElement>(null);
+  const settingsGuard = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!pendingFolder) return;
+    const dialog = matchDialog.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, [pendingFolder]);
   const activeWorkspace = workspaces.find((w) => w.id === workspace);
+  const workspaceUnavailable =
+    !!activeWorkspace &&
+    !!scan?.issues.some(
+      (issue) =>
+        ["unavailable", "io", "inspection_failed"].includes(issue.error.kind) &&
+        JSON.stringify(issue.path) === JSON.stringify(activeWorkspace.root),
+    );
+  const discovering = scanIsContinuing(scan);
   const root = activeWorkspace ? pathText(activeWorkspace.root) : "";
   const entry = allEntries.find((e) => e.id === nav.active_tab);
   const tab = nav.tabs.find((t) => t.worktree === nav.active_tab);
-  const act = useCallback(async (action: () => Promise<void>) => {
-    setPendingActions((count) => count + 1);
-    setError("");
-    try {
-      await action();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setPendingActions((count) => count - 1);
-    }
-  }, []);
+  const act = useCallback(
+    async (action: () => Promise<void>) => {
+      setPendingActions((count) => count + 1);
+      setError("");
+      try {
+        await action();
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setPendingActions((count) => count - 1);
+      }
+    },
+    [setPendingActions, setError],
+  );
   const inventory = useCallback(
     async (ws: string) => {
       const data = value(
@@ -257,53 +339,122 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           : "Monitoring stopped",
       );
     },
-    [bridge],
+    [bridge, setNav],
   );
-  const load = useCallback(async () => {
-    const data = value(
-      await bridge.request({ kind: "workspaces" }),
-      "workspaces",
-    );
-    setWorkspaces(data.workspaces);
-    setRecovery(data.recovery);
-    setImportRecovery(data.fetch_import_recovery);
-    setUpstreamRecovery(data.upstream_recovery ?? []);
-    setPublicationRecovery(data.push_publication_recovery ?? []);
-    setBatchRecovery(data.push_batch_recovery ?? []);
-    setVersionRecovery(data.version_action_recovery ?? []);
-    const ws = data.active ?? null;
-    if (context.current !== ws) {
-      loaded.current = false;
-      context.current = ws;
-      contextRevision.current++;
-      setWorkspace(ws);
-      setBulkComposer(initialBulkComposer);
-      setEntries([]);
-      setScan(null);
-      setMonitor("Not monitoring");
-      setShowOperations(false);
-      setShowActivity(false);
-      setShowBulk(false);
-      if (ws) {
-        const state = value(
-          await bridge.request({ kind: "load_state", workspace: ws }),
-          "state",
-        );
-        const composer = value(
-          await bridge.request({ kind: "load_bulk_composer", workspace: ws }),
-          "bulk_composer",
-        );
-        if (context.current === ws) {
-          setNav(state);
-          setBulkComposer(composer);
-          loaded.current = true;
+  const load = useCallback(
+    async (scanOnOpen = false) => {
+      setLoadStage("workspaces");
+      const data = value(
+        await bridge.request({ kind: "workspaces" }),
+        "workspaces",
+      );
+      setWorkspaces(data.workspaces);
+      setRecovery(data.recovery);
+      setImportRecovery(data.fetch_import_recovery);
+      setUpstreamRecovery(data.upstream_recovery ?? []);
+      setPublicationRecovery(data.push_publication_recovery ?? []);
+      setBatchRecovery(data.push_batch_recovery ?? []);
+      setVersionRecovery(data.version_action_recovery ?? []);
+      const ws = data.active ?? null;
+      if (context.current !== ws || !ws) {
+        loaded.current = false;
+        context.current = ws;
+        contextRevision.current++;
+        setWorkspace(ws);
+        setBulkComposer(initialBulkComposer);
+        setEntries([]);
+        setScan(null);
+        setMonitor("Not monitoring");
+        if (ws) {
+          const definition = data.workspaces.find((w) => w.id === ws);
+          setAttemptedWorkspace(
+            definition
+              ? {
+                  name: definition.name,
+                  path: pathText(definition.display_root),
+                }
+              : null,
+          );
+          setCheckedWorkspace(null);
+          setOpening(
+            startOnOverview.current
+              ? `Opening Workspace Overview in ${definition?.name ?? "workspace"}…`
+              : `Restoring your previous view in ${definition?.name ?? "workspace"}…`,
+          );
+          setLoadStage("presentation");
+          const state = normalizeRepositoryViews(
+            value(
+              await bridge.request({ kind: "load_state", workspace: ws }),
+              "state",
+            ),
+          );
+          const composer = value(
+            await bridge.request({ kind: "load_bulk_composer", workspace: ws }),
+            "bulk_composer",
+          );
+          if (context.current === ws) {
+            const overview = startOnOverview.current;
+            setNav((current) => {
+              const restored = normalizeRepositoryViews({
+                ...state,
+                repository_view:
+                  current.repository_view ?? state.repository_view,
+              });
+              return overview
+                ? {
+                    ...restored,
+                    destination: "repositories",
+                    active_tab: null,
+                    overview_calendar_collapsed: false,
+                  }
+                : restored;
+            });
+            startOnOverview.current = false;
+            setBulkComposer(composer);
+            loaded.current = true;
+          }
+        } else {
+          setNav(initialState);
         }
-      } else {
-        setNav(initialState);
       }
-    }
-    if (ws) await inventory(ws);
-  }, [bridge, inventory]);
+      if (ws) {
+        setLoadStage("inventory");
+        await inventory(ws);
+        if (scanOnOpen && !returningToChooser.current) {
+          // Make recorded results available before the fresh local check.
+          setLoading(false);
+          setChecking(true);
+          const owner = Symbol("workspace opening check");
+          const promise = bridge.request(
+            { kind: "scan", workspace: ws },
+            owner,
+          );
+          openingTask.current = { owner, promise };
+          setCanReturn(true);
+          try {
+            await promise;
+            if (context.current === ws && !returningToChooser.current) {
+              await inventory(ws);
+              setCheckedWorkspace(ws);
+              setOverviewRevision((revision) => revision + 1);
+            }
+          } catch (error) {
+            if (!returningToChooser.current && context.current === ws)
+              setError(
+                `Repositories could not be checked. Displaying previously recorded information. ${String(error)}`,
+              );
+          } finally {
+            if (openingTask.current?.owner === owner) {
+              openingTask.current = null;
+              setCanReturn(false);
+            }
+            setChecking(false);
+          }
+        }
+      }
+    },
+    [bridge, inventory, setError, setNav, setBulkComposer],
+  );
   useEffect(() => {
     let live = true;
     let unlisten: (() => void) | undefined;
@@ -336,11 +487,15 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       if (!live) return;
       setLoading(true);
       try {
-        await load();
+        await load(true);
+        setStartupFailed(false);
       } catch (error) {
-        if (live) setError(`Desktop connection unavailable: ${String(error)}`);
+        if (live) {
+          setStartupFailed(true);
+          setError(String(error));
+        }
       } finally {
-        if (live) setLoading(false);
+        if (live && !returningToChooser.current) setLoading(false);
       }
     });
     return () => {
@@ -351,7 +506,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     if (!workspace || closing) return;
     let live = true;
     const id = setInterval(() => {
-      if (busy || polling.current) return;
+      if (busy || loading || polling.current || returningToChooser.current)
+        return;
       polling.current = true;
       void (async () => {
         try {
@@ -382,7 +538,16 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       live = false;
       clearInterval(id);
     };
-  }, [workspace, busy, inventory, bridge, writesEnabled, load, closing]);
+  }, [
+    workspace,
+    busy,
+    loading,
+    inventory,
+    bridge,
+    writesEnabled,
+    load,
+    closing,
+  ]);
   useEffect(() => {
     if (!workspace || !loaded.current || closing) return;
     const id = setTimeout(() => {
@@ -435,35 +600,161 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     }
   }
   async function switchWorkspace(id: string) {
+    const definition = workspaces.find((w) => w.id === id);
+    setOpening(`Opening ${definition?.name ?? "workspace"}…`);
+    returningToChooser.current = false;
+    setAttemptedWorkspace(
+      definition
+        ? { name: definition.name, path: pathText(definition.display_root) }
+        : null,
+    );
     setLoading(true);
+    let activated = false;
     try {
       await savePresentation();
+      setLoadStage("opening");
+      activated = true;
       await bridge.request({ kind: "activate", workspace: id });
       context.current = null;
       contextRevision.current++;
-      await load();
-      setShowOperations(false);
-      setShowActivity(false);
-      setShowBulk(false);
+      await load(true);
+      setStartupFailed(false);
+    } catch (error) {
+      if (activated) setStartupFailed(true);
+      throw error;
     } finally {
-      setLoading(false);
+      if (!returningToChooser.current) setLoading(false);
+    }
+  }
+  async function openNewFolder(selection: { picker: string; display: string }) {
+    await savePresentation();
+    setOpening(
+      `Opening ${selection.display.split("/").filter(Boolean).at(-1) ?? "workspace"}…`,
+    );
+    const name =
+      selection.display.split("/").filter(Boolean).at(-1) ?? "Workspace";
+    setAttemptedWorkspace({ name, path: selection.display });
+    setOpening(`Opening and checking ${name}…`);
+    setLoadStage("opening");
+    const owner = Symbol("workspace folder opening");
+    const promise = bridge.request(
+      { kind: "create", name, picker: selection.picker },
+      owner,
+    );
+    openingTask.current = { owner, promise };
+    setCanReturn(true);
+    try {
+      await promise;
+      if (returningToChooser.current) return;
+      context.current = null;
+      contextRevision.current++;
+      await load();
+      if (context.current) setCheckedWorkspace(context.current);
+      setStartupFailed(false);
+    } catch (error) {
+      if (!returningToChooser.current) {
+        setStartupFailed(true);
+        throw error;
+      }
+    } finally {
+      if (openingTask.current?.owner === owner) {
+        openingTask.current = null;
+        setCanReturn(false);
+      }
     }
   }
   async function create() {
+    returningToChooser.current = false;
+    setOpening("Choosing a folder…");
+    setLoadStage("picker");
     setLoading(true);
     try {
       const selection = await bridge.pick();
       if (!selection) return;
-      await savePresentation();
-      const name =
-        selection.display.split("/").filter(Boolean).at(-1) ?? "Workspace";
-      await bridge.request({ kind: "create", name, picker: selection.picker });
-      context.current = null;
-      contextRevision.current++;
-      await load();
+      setLoadStage("opening");
+      setOpening("Finding saved workspaces for this folder…");
+      const matches = value(
+        await bridge.request({
+          kind: "workspace_folder_matches",
+          picker: selection.picker,
+        }),
+        "workspace_folder_matches",
+      );
+      if (matches.length === 1) {
+        await switchWorkspace(matches[0].id);
+        return;
+      }
+      if (matches.length > 1) {
+        setPendingFolder({ ...selection, matches });
+        return;
+      }
+      await openNewFolder(selection);
     } finally {
+      if (!returningToChooser.current) setLoading(false);
+    }
+  }
+  async function retryOpening() {
+    returningToChooser.current = false;
+    setOpening("Restoring your workspace…");
+    setLoading(true);
+    try {
+      // A failed partial load must read the saved presentation again.
+      context.current = null;
+      loaded.current = false;
+      await load(true);
+      setStartupFailed(false);
+    } finally {
+      if (!returningToChooser.current) setLoading(false);
+    }
+  }
+  async function chooseAnotherWorkspace() {
+    if (returningToChooser.current) return;
+    returningToChooser.current = true;
+    setCanReturn(false);
+    setOpening("Returning to workspace selection…");
+    setLoadStage("opening");
+    setLoading(true);
+    try {
+      const task = openingTask.current;
+      if (task) {
+        await bridge.cancel(task.owner);
+        await task.promise.catch(() => undefined);
+      }
+      const saved = value(
+        await bridge.request({ kind: "workspaces" }),
+        "workspaces",
+      );
+      if (saved.active) {
+        if (saved.active === context.current && loaded.current)
+          await savePresentation();
+        await bridge.request({
+          kind: "close_workspace",
+          workspace: saved.active,
+        });
+      }
+      await load();
+      setStartupFailed(false);
+      setError("");
+    } finally {
+      returningToChooser.current = false;
       setLoading(false);
     }
+  }
+  async function manage() {
+    if (bridge.openSettings) {
+      settingsGuard.current?.showModal();
+      try {
+        await bridge.openSettings({
+          workspace,
+          worktree: entry?.id,
+          theme: nav.theme,
+          section: "workspaces",
+        });
+        await load();
+      } finally {
+        settingsGuard.current?.close();
+      }
+    } else setManageWorkspaces(true);
   }
   async function propose(
     request: WriteRequest,
@@ -484,28 +775,88 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       owner,
     );
     const feedback = writeFeedback(response, request, fileCount);
-    if (feedback.error) throw new Error(feedback.message);
+    const result = response.kind === "executed" ? response.value.result : null;
+    const oid =
+      result &&
+      typeof result === "object" &&
+      "new_head" in result &&
+      typeof result.new_head === "string"
+        ? result.new_head
+        : undefined;
+    if (feedback.error) {
+      if ("refreshReview" in feedback && feedback.refreshReview)
+        throw new StaleCommitReviewError(feedback.message);
+      throw new Error(feedback.message);
+    }
     if (
       request.kind === "commit" &&
       feedback.completed &&
       context.current === workspace &&
-      contextRevision.current === generation &&
-      (draftRevisions.current.get(entry.id) ?? 0) === revision
-    )
-      updateDraft(entry.id, "", workspace);
+      contextRevision.current === generation
+    ) {
+      if ((draftRevisions.current.get(entry.id) ?? 0) === revision)
+        updateDraft(entry.id, "", workspace);
+      setNav((current) =>
+        updateTab(current, entry.id, { path: null, scroll: 0 }),
+      );
+    }
     setWriteNotice({
+      tone: feedback.completed === true ? "success" : "cancelled",
       message: feedback.message,
       workspace,
       worktree: entry.id,
+      commit:
+        request.kind === "commit"
+          ? {
+              subject: request.message.split(/\r?\n/)[0],
+              oid,
+              completed: feedback.completed === true,
+            }
+          : undefined,
     });
     return feedback.completed === true;
   }
   async function historyList() {
+    setWriteNotice(null);
     setShowOperations(true);
     setShowActivity(false);
     setShowBulk(false);
   }
   const visible = filtered(entries, nav.filter, attention, nav.sort);
+  const overviewActive =
+    !!workspace &&
+    !showBulk &&
+    !showActivity &&
+    !showOperations &&
+    !nav.active_tab;
+  const selectedShown = visible.filter((entry) =>
+    nav.selected.includes(entry.id),
+  ).length;
+  const hiddenSelected = nav.selected.length - selectedShown;
+  function selectShown(selected: boolean) {
+    const shown = new Set(visible.map((entry) => entry.id));
+    setNav((current) => ({
+      ...current,
+      selected: selected
+        ? [...new Set([...current.selected, ...shown])]
+        : current.selected.filter((id) => !shown.has(id)),
+    }));
+  }
+  function openActivityDay(day?: string) {
+    const range = day ? activityDateRange(day, day) : null;
+    setNav((current) => ({
+      ...current,
+      destination: "activity",
+      activity: {
+        mode: "timeline",
+        worktree: null,
+        author: "",
+        reference: "",
+        since: range?.since ?? null,
+        until: range?.until ?? null,
+      },
+    }));
+  }
   const counts = entries.reduce(
     (s, e) => ({
       dirty: s.dirty + Number(matchesAttention(e, "modified")),
@@ -517,34 +868,126 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     <div
       className="shell"
       data-density={nav.density ?? "comfortable"}
-      inert={closing || loading}
+      aria-busy={loading}
+      inert={closing}
     >
-      <header className="topbar">
+      <RefreshingOverlay
+        open={refreshingOverview}
+        label="Refreshing workspace"
+      />
+      {loading && (
+        <div className="workspace-loading" role="status" aria-live="polite">
+          <span className="workspace-spinner" aria-hidden="true" />
+          <strong>{opening}</strong>
+          <span>
+            {loadStage === "picker"
+              ? "Select a folder in the dialog to continue."
+              : loadStage === "presentation"
+                ? "Restoring your tabs, drafts, and workspace view."
+                : "Your Git files are unchanged by opening a workspace."}
+          </span>
+          {canReturn && (
+            <button onClick={() => void act(chooseAnotherWorkspace)}>
+              Choose another workspace
+            </button>
+          )}
+        </div>
+      )}
+      <dialog
+        ref={settingsGuard}
+        className="settings-owner-guard"
+        aria-label="Settings is open"
+        onCancel={(event) => event.preventDefault()}
+      >
+        <span className="sr-only">
+          Close Settings to return to the workspace.
+        </span>
+      </dialog>
+      {pendingFolder && (
+        <dialog
+          ref={matchDialog}
+          onCancel={() => setPendingFolder(null)}
+          className="workspace-chooser workspace-match"
+          aria-labelledby="saved-folder-title"
+        >
+          <h2 id="saved-folder-title">This folder is already saved</h2>
+          <p>
+            Resume a saved workspace or create a separate definition with its
+            own settings.
+          </p>
+          <div className="workspace-choice-list">
+            {pendingFolder.matches.map((w) => (
+              <button
+                key={w.id}
+                onClick={() => {
+                  setPendingFolder(null);
+                  void act(() => switchWorkspace(w.id));
+                }}
+              >
+                <strong>Resume {w.name}</strong>
+                <span>{pathText(w.display_root)}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              const selected = pendingFolder;
+              setPendingFolder(null);
+              void act(async () => {
+                setLoading(true);
+                try {
+                  await openNewFolder(selected);
+                } finally {
+                  setLoading(false);
+                }
+              });
+            }}
+          >
+            Create separate workspace
+          </button>
+          <button autoFocus onClick={() => setPendingFolder(null)}>
+            Cancel
+          </button>
+        </dialog>
+      )}
+      {manageWorkspaces && (
+        <AiSettings
+          bridge={bridge}
+          workspace={workspace}
+          disabled={busy}
+          standalone
+          initialSection="workspaces"
+          onWorkspacesChanged={load}
+          onRequestClose={() => setManageWorkspaces(false)}
+        />
+      )}
+      <header className="topbar" inert={loading}>
         <ApplicationBrand bridge={bridge} />
         <div className="workspace-switch">
-          <label htmlFor="workspace">Workspace</label>
-          <select
-            id="workspace"
-            value={workspace ?? ""}
-            disabled={busy || writeBusy}
-            onChange={(e) => void act(() => switchWorkspace(e.target.value))}
-          >
-            <option value="" disabled>
-              Select a workspace
-            </option>
-            {workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <button onClick={() => void act(create)} disabled={busy || writeBusy}>
-            Open folder…
-          </button>
+          {workspace && <span>Workspace</span>}
+          {workspace && (
+            <WorkspaceChooser
+              workspaces={workspaces}
+              active={workspace}
+              disabled={busy || writeBusy || loading}
+              onChoose={(id) => act(() => switchWorkspace(id))}
+              onOpen={() => act(create)}
+              onManage={() => act(manage)}
+            />
+          )}
+          {workspace && (
+            <button
+              onClick={() => void act(create)}
+              disabled={busy || writeBusy}
+            >
+              Open folder…
+            </button>
+          )}
         </div>
         {bridge.openSettings ? (
           <SettingsLauncher
             disabled={busy || writeBusy}
+            subscribe={subscribeSettings}
             open={async () => {
               await bridge.openSettings!({
                 workspace,
@@ -581,65 +1024,43 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           onChange={(theme) => setNav((current) => ({ ...current, theme }))}
         />
       </header>
-      <WorkspaceTabs
-        nav={nav}
-        entries={allEntries}
-        onChange={setNav}
-        overviewActive={
-          !nav.active_tab && !showOperations && !showActivity && !showBulk
-        }
-        repositoryActive={!showOperations && !showActivity && !showBulk}
-        onPathAction={(repository, action) =>
-          void act(async () => {
-            if (!bridge.repositoryPathAction)
-              throw new Error(
-                "Repository path actions are unavailable in this build",
+      <div inert={loading} hidden={!workspace}>
+        <WorkspaceTabs
+          nav={nav}
+          entries={allEntries}
+          onChange={setNav}
+          overviewActive={
+            !nav.active_tab && !showOperations && !showActivity && !showBulk
+          }
+          repositoryActive={!showOperations && !showActivity && !showBulk}
+          onPathAction={(repository, action) =>
+            void act(async () => {
+              if (!bridge.repositoryPathAction)
+                throw new Error(
+                  "Repository path actions are unavailable in this build",
+                );
+              if (!workspace) throw new Error("Workspace is unavailable");
+              await bridge.repositoryPathAction(
+                { workspace, worktree: repository.id },
+                action,
               );
-            if (!workspace) throw new Error("Workspace is unavailable");
-            await bridge.repositoryPathAction(
-              { workspace, worktree: repository.id },
-              action,
-            );
-          })
-        }
-        onSelect={(id) => {
-          setNav((current) => ({ ...current, active_tab: id }));
-          setShowOperations(false);
-          setShowActivity(false);
-          setShowBulk(false);
-        }}
-      />
-      <div className="body">
+            })
+          }
+          onSelect={(id) => {
+            setNav((current) => ({ ...current, active_tab: id }));
+            setShowOperations(false);
+            setShowActivity(false);
+            setShowBulk(false);
+          }}
+        />
+      </div>
+      <div className="body" inert={loading}>
         <aside
           id="workspace-sidebar"
           className="sidebar"
-          hidden={nav.sidebar_collapsed}
+          hidden={nav.sidebar_collapsed || !workspace || startupFailed}
           style={{ width: nav.sidebar_width }}
         >
-          <div className="workspace-heading">
-            <span className="eyebrow">ACTIVE WORKSPACE</span>
-            <h2>{activeWorkspace?.name ?? "Welcome"}</h2>
-            {activeWorkspace ? (
-              <button
-                className="path repository-folder-link"
-                title="Open folder in Finder"
-                onClick={() =>
-                  void act(async () => {
-                    if (!bridge.repositoryPathAction)
-                      throw new Error("Finder is unavailable");
-                    await bridge.repositoryPathAction(
-                      { workspace: activeWorkspace.id },
-                      "open",
-                    );
-                  })
-                }
-              >
-                {root}
-              </button>
-            ) : (
-              <p className="path">Choose a local project folder</p>
-            )}
-          </div>
           <button
             className={
               !nav.active_tab && !showOperations && !showActivity && !showBulk
@@ -688,7 +1109,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             REPOSITORIES <span>{entries.length}</span>
           </div>
           <div className="repo-navigation">
-            {entries.map((e) => (
+            {filtered(entries, "", "all", nav.sort).map((e) => (
               <button
                 className={`repo-link ${nav.active_tab === e.id ? "chosen" : ""}`}
                 key={e.id}
@@ -700,14 +1121,10 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 }}
               >
                 <span
-                  className={`dot ${e.availability !== "available" ? "bad" : e.status && e.status.counts.staged + e.status.counts.unstaged > 0 ? "changed" : "clean"}`}
+                  className={`dot ${matchesAttention(e, "issues") ? "bad" : matchesAttention(e, "modified") ? "changed" : "clean"}`}
                 />
                 <span>{repoName(e)}</span>
-                <small>
-                  {e.status?.counts.staged
-                    ? `${e.status.counts.staged} staged`
-                    : ""}
-                </small>
+                <small>{overviewStatus(e) ?? "Not checked"}</small>
               </button>
             ))}
           </div>
@@ -801,7 +1218,10 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 busy={busy}
                 onContinue={() =>
                   void act(async () => {
-                    await bridge.request({ kind: "continue_scan", workspace });
+                    await bridge.request({
+                      kind: "continue_scan",
+                      workspace,
+                    });
                     await inventory(workspace);
                   })
                 }
@@ -811,7 +1231,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         </aside>
         <div
           className="splitter"
-          hidden={nav.sidebar_collapsed}
+          hidden={nav.sidebar_collapsed || !workspace || startupFailed}
           role="separator"
           tabIndex={0}
           aria-label="Sidebar width"
@@ -849,7 +1269,10 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               });
           }}
         />
-        <main className="content">
+        <main
+          tabIndex={-1}
+          className={`content${!workspace && !startupFailed ? " workspace-welcome-content" : ""}${workspace && nav.active_tab && !showBulk && !showActivity && !showOperations ? " repository-content" : ""}`}
+        >
           {recoveryNotices.length > 0 && (
             <div className="recovery-alert" role="status">
               <strong>
@@ -904,10 +1327,44 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             </div>
           )}
           {writeNotice &&
+            !showOperations &&
             writeNotice.workspace === workspace &&
             writeNotice.worktree === entry?.id && (
-              <div role="status" className="operation-feedback">
-                <span>{writeNotice.message}</span>
+              <div
+                role="status"
+                className={`operation-feedback ${writeNotice.tone}`}
+              >
+                <div>
+                  <strong>{writeNotice.message}</strong>
+                  {writeNotice.commit && (
+                    <p>
+                      {repoName(entry!)} · {writeNotice.commit.subject}
+                      {writeNotice.commit.oid && (
+                        <>
+                          {" "}
+                          · <code>{writeNotice.commit.oid.slice(0, 8)}</code>
+                        </>
+                      )}
+                    </p>
+                  )}
+                  {writeNotice.commit?.completed && (
+                    <button
+                      onClick={() =>
+                        setNav(
+                          updateTab(nav, entry!.id, {
+                            view: "history",
+                            commit: writeNotice.commit!.oid ?? null,
+                          }),
+                        )
+                      }
+                    >
+                      Open in History
+                    </button>
+                  )}
+                  <button onClick={() => void historyList()}>
+                    View Operation results
+                  </button>
+                </div>
                 <button
                   aria-label="Dismiss result"
                   onClick={() => setWriteNotice(null)}
@@ -916,35 +1373,50 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 </button>
               </div>
             )}
-          {error && (
+          {error && !startupFailed && (
             <div role="alert" className="error">
               <span>{error}</span>
+              {entry && (
+                <button
+                  onClick={() => {
+                    setError("");
+                    void historyList();
+                  }}
+                >
+                  View Operation results
+                </button>
+              )}
               <button aria-label="Dismiss error" onClick={() => setError("")}>
                 ×
               </button>
             </div>
           )}
-          {workspace && scan && !scan.complete && !scanIsContinuing(scan) && (
-            <div role="alert" className="error">
-              <span>
-                <strong>△ Discovery incomplete</strong>
-                {scan.issues.length > 0 && ` — ${scan.issues[0].error.message}`}
-              </span>
-              <button
-                onClick={() => {
-                  setNav((current) => ({
-                    ...current,
-                    sidebar_collapsed: false,
-                  }));
-                  if (troubleshooting.current)
-                    troubleshooting.current.open = true;
-                }}
-              >
-                Show scan details
-              </button>
-            </div>
-          )}
-          {workspace && (
+          {workspace &&
+            !workspaceUnavailable &&
+            scan &&
+            !scan.complete &&
+            !scanIsContinuing(scan) && (
+              <div role="alert" className="error">
+                <span>
+                  <strong>△ Discovery incomplete</strong>
+                  {scan.issues.length > 0 &&
+                    ` — ${scan.issues[0].error.message}`}
+                </span>
+                <button
+                  onClick={() => {
+                    setNav((current) => ({
+                      ...current,
+                      sidebar_collapsed: false,
+                    }));
+                    if (troubleshooting.current)
+                      troubleshooting.current.open = true;
+                  }}
+                >
+                  Show scan details
+                </button>
+              </div>
+            )}
+          {workspace && !workspaceUnavailable && (
             <RepositoryIdentityRecovery
               entries={allEntries}
               drafts={nav.drafts}
@@ -963,8 +1435,220 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               }}
             />
           )}
-          {showBulk && workspace ? (
+          {workspace &&
+            !startupFailed &&
+            !loading &&
+            !showActivity &&
+            !showBulk &&
+            !showOperations &&
+            !nav.active_tab && (
+              <section
+                className={`workspace-arrival${overviewActive ? " overview-heading" : ""}`}
+                aria-label="Workspace status"
+              >
+                <div>
+                  {overviewActive && <h1>Workspace Overview</h1>}
+                  <strong>{activeWorkspace?.name}</strong>
+                  {activeWorkspace && (
+                    <button
+                      className="workspace-location repository-folder-link"
+                      title="Open folder in Finder"
+                      onClick={() =>
+                        void act(async () => {
+                          if (!bridge.repositoryPathAction)
+                            throw new Error("Finder is unavailable");
+                          await bridge.repositoryPathAction(
+                            { workspace: activeWorkspace.id },
+                            "open",
+                          );
+                        })
+                      }
+                    >
+                      {pathText(activeWorkspace.display_root)}
+                    </button>
+                  )}
+                  <p role="status" aria-live="polite" aria-atomic="true">
+                    {(checking || discovering) && (
+                      <span className="workspace-spinner" aria-hidden="true" />
+                    )}
+                    {checking || discovering
+                      ? `Checking local repositories… ${scan?.progress ? `${scan.progress.inspected_repositories} inspected. ` : ""}Displayed information is being refreshed.`
+                      : checkedWorkspace === workspace
+                        ? scan?.complete
+                          ? `${entries.length} repositories · Local check complete.`
+                          : "Local check incomplete. Some locations could not be inspected."
+                        : "Showing previously recorded repository information."}{" "}
+                    Remote status is based on local tracking information.
+                  </p>
+                </div>
+                {overviewActive && (
+                  <button
+                    disabled={busy || writeBusy}
+                    onClick={() => {
+                      setRefreshingOverview(true);
+                      void act(async () => {
+                        try {
+                          await load(true);
+                        } finally {
+                          setRefreshingOverview(false);
+                        }
+                      });
+                    }}
+                  >
+                    Refresh workspace
+                  </button>
+                )}
+                {!checking &&
+                  !discovering &&
+                  (checkedWorkspace !== workspace || !scan?.complete) && (
+                    <button
+                      disabled={busy || writeBusy}
+                      onClick={() => void act(() => load(true))}
+                    >
+                      Retry local check
+                    </button>
+                  )}
+                <button
+                  disabled={writeBusy}
+                  onClick={() => void act(chooseAnotherWorkspace)}
+                >
+                  Choose another workspace
+                </button>
+              </section>
+            )}
+          {startupFailed ? (
+            <section
+              className="workspace-entry"
+              aria-labelledby="workspace-entry-title"
+            >
+              <h1 id="workspace-entry-title">
+                {loadStage === "opening"
+                  ? "Workspace could not be opened"
+                  : loadStage === "workspaces"
+                    ? "Workspace information could not be loaded"
+                    : loadStage === "presentation"
+                      ? "Your saved view could not be restored"
+                      : "Repositories could not be checked"}
+              </h1>
+              <p>
+                Retry opening, open another folder, or return to your saved
+                workspaces.
+              </p>
+              <button
+                className="primary"
+                onClick={() => void act(retryOpening)}
+              >
+                Retry opening
+              </button>
+              {attemptedWorkspace && (
+                <p className="workspace-location">
+                  {attemptedWorkspace.name} · {attemptedWorkspace.path}
+                </p>
+              )}
+              <button onClick={() => void act(create)}>
+                Open another folder…
+              </button>
+              <button onClick={() => void act(chooseAnotherWorkspace)}>
+                Choose another workspace
+              </button>
+              <details>
+                <summary>Technical details</summary>
+                <p>{error}</p>
+              </details>
+            </section>
+          ) : !workspace ? (
+            <section
+              className="workspace-welcome"
+              aria-labelledby="workspace-entry-title"
+            >
+              <div className="workspace-welcome-hero">
+                <h1 id="workspace-entry-title">No workspace open</h1>
+                <p>Open a folder containing your Git repositories.</p>
+                <button className="primary" onClick={() => void act(create)}>
+                  Open folder…
+                </button>
+              </div>
+              {workspaces.length > 0 && (
+                <section aria-labelledby="saved-workspaces-title">
+                  <h2 id="saved-workspaces-title">Saved workspaces</h2>
+                  <div className="workspace-choice-list workspace-resume-list">
+                    {workspaces.map((w) => (
+                      <button
+                        key={w.id}
+                        onClick={() => void act(() => switchWorkspace(w.id))}
+                      >
+                        <strong>{w.name}</strong>
+                        <span>{pathText(w.display_root)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </section>
+          ) : workspaceUnavailable ? (
+            <section
+              className="workspace-entry"
+              aria-labelledby="workspace-entry-title"
+            >
+              <h1 id="workspace-entry-title">Workspace folder unavailable</h1>
+              <p>{activeWorkspace?.name}</p>
+              <p className="path">
+                {activeWorkspace && pathText(activeWorkspace.display_root)}
+              </p>
+              <p>
+                Check that the folder or drive is available, then retry. You can
+                choose another workspace from the toolbar.
+              </p>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    await bridge.request({ kind: "scan", workspace });
+                    await inventory(workspace);
+                  })
+                }
+              >
+                Retry workspace
+              </button>
+              <button disabled={busy} onClick={() => void act(manage)}>
+                Manage workspaces…
+              </button>
+              <button disabled={busy} onClick={() => void act(create)}>
+                Open another folder…
+              </button>
+              {workspaces.length > 1 && (
+                <div className="workspace-choice-list">
+                  <h2>Other workspaces</h2>
+                  {workspaces
+                    .filter((w) => w.id !== workspace)
+                    .map((w) => (
+                      <button
+                        key={w.id}
+                        onClick={() => void act(() => switchWorkspace(w.id))}
+                      >
+                        <strong>{w.name}</strong>
+                        <span>{pathText(w.display_root)}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
+            </section>
+          ) : showBulk && workspace ? (
             <BulkCommit
+              workspaceName={activeWorkspace?.name}
+              onRefresh={async () => {
+                await bridge.request({ kind: "scan", workspace });
+                await inventory(workspace);
+              }}
+              onOpenChanges={(id) => {
+                const entry = entries.find((e) => e.id === id);
+                if (entry)
+                  setNav(
+                    updateTab(openTab(nav, entry), id, { view: "changes" }),
+                  );
+              }}
+              onRecovery={() => void historyList()}
               revision={resultsRevision}
               key={workspace}
               bridge={bridge}
@@ -988,6 +1672,14 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               bridge={bridge}
               workspace={workspace}
               entries={entries}
+              workspaceName={activeWorkspace?.name}
+              hideZeroDays={nav.overview_hide_zero_days ?? false}
+              onHideZeroDays={(hide) =>
+                setNav((current) => ({
+                  ...current,
+                  overview_hide_zero_days: hide,
+                }))
+              }
               state={nav.activity}
               onStateChange={(activity) =>
                 setNav((current) => ({ ...current, activity }))
@@ -1011,6 +1703,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           ) : showOperations ? (
             workspace && (
               <OperationHistory
+                workspaceName={activeWorkspace?.name}
                 enabled={writesEnabled}
                 key={workspace}
                 bridge={bridge}
@@ -1023,49 +1716,89 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             )
           ) : !nav.active_tab ? (
             <>
-              <div className="page-title">
-                <div>
-                  <span className="eyebrow">YOUR PROJECT, IN VIEW</span>
-                  <h1>Workspace Overview</h1>
-                  <p>
-                    {workspace
-                      ? "A local view across independent repositories."
-                      : "Open a folder to discover your repositories."}
-                  </p>
-                </div>
-                <button
-                  disabled={!workspace || busy}
-                  onClick={() =>
-                    void act(async () => {
-                      if (workspace) {
-                        await bridge.request({ kind: "scan", workspace });
-                        await inventory(workspace);
-                      }
-                    })
-                  }
-                >
-                  ↻ Rescan
-                </button>
-              </div>
-              <div className="metrics">
+              <div
+                className="overview-summary"
+                aria-label="Repository summary filters"
+              >
                 <Metric
-                  label="Repositories"
+                  label="All repositories"
                   count={entries.length}
-                  symbol={<RepositoryIcon />}
-                />
-                <Metric label="With changes" count={counts.dirty} symbol="◫" />
-                <Metric
-                  label="Selected"
-                  count={nav.selected.length}
-                  symbol="✓"
+                  active={attention === "all"}
+                  onSelect={() =>
+                    setNav((current) => ({ ...current, attention: "all" }))
+                  }
                 />
                 <Metric
-                  label="Needs attention"
+                  label="With changes"
+                  count={counts.dirty}
+                  active={attention === "modified"}
+                  onSelect={() =>
+                    setNav((current) => ({ ...current, attention: "modified" }))
+                  }
+                />
+                <Metric
+                  label="Repository issues"
                   count={counts.issues}
-                  symbol="△"
-                  warning
+                  active={attention === "issues"}
+                  onSelect={() =>
+                    setNav((current) => ({ ...current, attention: "issues" }))
+                  }
                 />
               </div>
+              {workspace && (
+                <OverviewActivity
+                  key={workspace}
+                  bridge={bridge}
+                  workspace={workspace}
+                  enabled={!loading && !busy && !writeBusy}
+                  suppressOverlay={refreshingOverview}
+                  revision={overviewRevision + resultsRevision}
+                  hideZeroDays={nav.overview_hide_zero_days ?? false}
+                  onHideZeroDays={(hide) =>
+                    setNav((current) => ({
+                      ...current,
+                      overview_hide_zero_days: hide,
+                    }))
+                  }
+                  collapsed={nav.overview_calendar_collapsed ?? false}
+                  onCollapsed={(collapsed) =>
+                    setNav((current) => ({
+                      ...current,
+                      overview_calendar_collapsed: collapsed,
+                    }))
+                  }
+                  onOpenDay={openActivityDay}
+                  onOpenActivity={() => openActivityDay()}
+                />
+              )}
+              {(nav.filter || attention !== "all") && (
+                <div className="workspace-filter-status">
+                  <span>
+                    Filters active:{" "}
+                    {[
+                      nav.filter ? `Search “${nav.filter}”` : "",
+                      attention !== "all"
+                        ? attentionChoices.find(
+                            (choice) => choice.value === attention,
+                          )?.label
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                  <button
+                    onClick={() =>
+                      setNav((current) => ({
+                        ...current,
+                        filter: "",
+                        attention: "all",
+                      }))
+                    }
+                  >
+                    Reset filters
+                  </button>
+                </div>
+              )}
               <div className="toolbar">
                 <div className="segmented" aria-label="Overview layout">
                   <button
@@ -1083,69 +1816,193 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                     Tree
                   </button>
                 </div>
-                <input
-                  className="search"
-                  aria-label="Filter repositories"
-                  placeholder="Search repositories, paths, branches…"
-                  value={nav.filter}
-                  onChange={(e) => setNav({ ...nav, filter: e.target.value })}
-                />
-                <select
-                  aria-label="Repository attention filter"
-                  value={attention}
-                  onChange={(e) => {
-                    const choice = attentionChoices.find(
-                      (item) => item.value === e.target.value,
-                    );
-                    if (choice) setNav({ ...nav, attention: choice.value });
-                  }}
-                >
-                  {attentionChoices.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Sort repositories"
-                  value={nav.sort}
-                  onChange={(e) => {
-                    const choice = sortChoices.find(
-                      (item) => item.value === e.target.value,
-                    );
-                    if (choice) setNav({ ...nav, sort: choice.value });
-                  }}
-                >
-                  {sortChoices
-                    .filter((choice) => !choice.value.startsWith("trust"))
-                    .map((choice) => (
+                <label className="overview-search">
+                  Search
+                  <input
+                    className="search"
+                    aria-label="Filter repositories"
+                    placeholder="Search repositories, paths, branches…"
+                    value={nav.filter}
+                    onChange={(e) => setNav({ ...nav, filter: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Filter
+                  <select
+                    aria-label="Repository attention filter"
+                    value={attention}
+                    onChange={(e) => {
+                      const choice = attentionChoices.find(
+                        (item) => item.value === e.target.value,
+                      );
+                      if (choice) setNav({ ...nav, attention: choice.value });
+                    }}
+                  >
+                    {attentionChoices.map((choice) => (
                       <option key={choice.value} value={choice.value}>
                         {choice.label}
                       </option>
                     ))}
-                </select>
-                <select
-                  aria-label="Overview density"
-                  value={nav.density ?? "comfortable"}
-                  onChange={(event) => {
-                    const density = event.target.value;
-                    if (density === "comfortable" || density === "compact")
-                      setNav({ ...nav, density });
-                  }}
-                >
-                  <option value="comfortable">Comfortable</option>
-                  <option value="compact">Compact</option>
-                </select>
+                  </select>
+                </label>
+                <label>
+                  Sort
+                  <select
+                    aria-label="Sort repositories"
+                    value={nav.sort}
+                    onChange={(e) => {
+                      const choice = sortChoices.find(
+                        (item) => item.value === e.target.value,
+                      );
+                      if (choice) setNav({ ...nav, sort: choice.value });
+                    }}
+                  >
+                    {sortChoices
+                      .filter((choice) => !choice.value.startsWith("trust"))
+                      .map((choice) => (
+                        <option key={choice.value} value={choice.value}>
+                          {choice.label}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <details className="overview-options">
+                  <summary>View options</summary>
+                  <label>
+                    Density
+                    <select
+                      aria-label="Overview density"
+                      value={nav.density ?? "comfortable"}
+                      onChange={(event) => {
+                        const density = event.target.value;
+                        if (density === "comfortable" || density === "compact")
+                          setNav({ ...nav, density });
+                      }}
+                    >
+                      <option value="comfortable">Comfortable</option>
+                      <option value="compact">Compact</option>
+                    </select>
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={nav.overview_details ?? false}
+                      onChange={(event) =>
+                        setNav((current) => ({
+                          ...current,
+                          overview_details: event.target.checked,
+                        }))
+                      }
+                    />
+                    Show detailed columns
+                  </label>
+                </details>
               </div>
-              <div className="selection-bar">
-                <span>{nav.selected.length} explicitly selected</span>
+              <div
+                className={`selection-bar${nav.selected.length ? " has-selection" : ""}`}
+              >
+                <span role="status">
+                  {visible.length} of {entries.length} repositories
+                  {nav.selected.length > 0 &&
+                    ` · ${nav.selected.length} selected${hiddenSelected ? ` (${hiddenSelected} hidden by filters)` : ""}`}
+                </span>
+                {nav.layout === "tree" && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label="Select shown repositories"
+                      checked={
+                        visible.length > 0 && selectedShown === visible.length
+                      }
+                      disabled={!visible.length}
+                      ref={(input) => {
+                        if (input)
+                          input.indeterminate =
+                            selectedShown > 0 && selectedShown < visible.length;
+                      }}
+                      onChange={(event) => selectShown(event.target.checked)}
+                    />
+                    Select shown
+                  </label>
+                )}
+                {nav.selected.length > 0 && (
+                  <>
+                    <button
+                      onClick={() =>
+                        setNav((current) => ({
+                          ...current,
+                          destination: "bulk_commit",
+                        }))
+                      }
+                    >
+                      Review bulk commit…
+                    </button>
+                    <button
+                      onClick={() =>
+                        setNav((current) => ({ ...current, selected: [] }))
+                      }
+                    >
+                      Clear selection
+                    </button>
+                  </>
+                )}
               </div>
-              {nav.layout === "table" ? (
+              {visible.length === 0 ? (
+                <div className="empty">
+                  <h2>
+                    {discovering
+                      ? "Looking for repositories…"
+                      : entries.length
+                        ? "No matching repositories"
+                        : scan && !scan.complete
+                          ? "Repository discovery is incomplete"
+                          : "No repositories found"}
+                  </h2>
+                  <p>
+                    {entries.length
+                      ? "Clear the filters to see all repositories."
+                      : discovering
+                        ? "Repositories will appear as they are discovered."
+                        : "Check the selected folder and its discovery settings, or rescan."}
+                  </p>
+                  {entries.length > 0 && (
+                    <button
+                      onClick={() =>
+                        setNav((current) => ({
+                          ...current,
+                          filter: "",
+                          attention: "all",
+                        }))
+                      }
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+              ) : nav.layout === "table" ? (
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th scope="col">Select</th>
+                        <th scope="col">
+                          <input
+                            type="checkbox"
+                            aria-label="Select shown repositories"
+                            checked={
+                              visible.length > 0 &&
+                              selectedShown === visible.length
+                            }
+                            ref={(input) => {
+                              if (input)
+                                input.indeterminate =
+                                  selectedShown > 0 &&
+                                  selectedShown < visible.length;
+                            }}
+                            onChange={(event) =>
+                              selectShown(event.target.checked)
+                            }
+                          />
+                        </th>
                         <OverviewHeader
                           column="path"
                           sort={nav.sort}
@@ -1160,34 +2017,40 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                         >
                           Branch / HEAD
                         </OverviewHeader>
-                        <OverviewHeader
-                          column="staged"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Staged
-                        </OverviewHeader>
-                        <OverviewHeader
-                          column="unstaged"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Unstaged
-                        </OverviewHeader>
-                        <OverviewHeader
-                          column="untracked"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Untracked
-                        </OverviewHeader>
-                        <OverviewHeader
-                          column="conflicts"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Conflicts
-                        </OverviewHeader>
+                        <th scope="col">Working tree</th>
+                        {nav.overview_details && (
+                          <>
+                            {" "}
+                            <OverviewHeader
+                              column="staged"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Staged
+                            </OverviewHeader>
+                            <OverviewHeader
+                              column="unstaged"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Unstaged
+                            </OverviewHeader>
+                            <OverviewHeader
+                              column="untracked"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Untracked
+                            </OverviewHeader>
+                            <OverviewHeader
+                              column="conflicts"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Conflicts
+                            </OverviewHeader>
+                          </>
+                        )}
                         <OverviewHeader
                           column="last_commit"
                           sort={nav.sort}
@@ -1195,28 +2058,38 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                         >
                           Last commit
                         </OverviewHeader>
-                        <OverviewHeader
-                          column="ahead"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Ahead (cached)
-                        </OverviewHeader>
-                        <OverviewHeader
-                          column="behind"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Behind (cached)
-                        </OverviewHeader>
-                        <th scope="col">Remote status</th>
-                        <OverviewHeader
-                          column="status"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
-                        >
-                          Status
-                        </OverviewHeader>
+                        {nav.overview_details && (
+                          <>
+                            {" "}
+                            <OverviewHeader
+                              column="ahead"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Ahead (cached)
+                            </OverviewHeader>
+                            <OverviewHeader
+                              column="behind"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Behind (cached)
+                            </OverviewHeader>
+                          </>
+                        )}
+                        <th scope="col">Sync — local</th>
+                        {nav.overview_details && (
+                          <>
+                            {" "}
+                            <OverviewHeader
+                              column="status"
+                              sort={nav.sort}
+                              onSort={(sort) => setNav({ ...nav, sort })}
+                            >
+                              Status
+                            </OverviewHeader>
+                          </>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -1239,9 +2112,11 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                             >
                               {repoName(e)}
                             </button>
-                            <small className="table-path">
-                              {relative(e, root)}
-                            </small>
+                            {relative(e, root) !== repoName(e) && (
+                              <small className="table-path">
+                                {relative(e, root)}
+                              </small>
+                            )}
                           </td>
                           <td>
                             <span className="branch">
@@ -1252,12 +2127,29 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                                   : "Unavailable")}
                             </span>
                           </td>
-                          <td>{e.status?.counts.staged ?? "—"}</td>
-                          <td>{e.status?.counts.unstaged ?? "—"}</td>
-                          <td>{e.status?.counts.untracked ?? "—"}</td>
-                          <td>{e.status?.counts.conflicted ?? "—"}</td>
                           <td>
-                            <span>
+                            <RepositoryWorkingState entry={e} />
+                          </td>
+                          {nav.overview_details && (
+                            <>
+                              {" "}
+                              <td>{e.status?.counts.staged ?? "—"}</td>
+                              <td>{e.status?.counts.unstaged ?? "—"}</td>
+                              <td>{e.status?.counts.untracked ?? "—"}</td>
+                              <td>{e.status?.counts.conflicted ?? "—"}</td>
+                            </>
+                          )}
+                          <td>
+                            <span
+                              className="commit-subject"
+                              title={
+                                e.status?.last_commit
+                                  ? bytes(e.status.last_commit.message).split(
+                                      "\n",
+                                    )[0]
+                                  : undefined
+                              }
+                            >
                               {e.status?.last_commit
                                 ? bytes(e.status.last_commit.message).split(
                                     "\n",
@@ -1269,61 +2161,56 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                                 Committed{" "}
                                 {new Date(
                                   e.status.last_commit.committer_time * 1000,
-                                ).toLocaleString()}
+                                ).toLocaleDateString()}
                               </small>
                             )}
-                            <small className="table-path">
-                              {e.status
-                                ? `Observed ${new Date(e.status.observed_at_ms).toLocaleTimeString()}`
-                                : "Not observed"}
-                            </small>
-                          </td>
-                          <td title="Local comparison against cached upstream; not a live server observation">
-                            {e.status?.tracking?.ahead ?? "—"}
-                          </td>
-                          <td title="Local comparison against cached upstream; not a live server observation">
-                            {e.status?.tracking?.behind ?? "—"}
-                          </td>
-                          <td>
-                            <RepositoryRemoteStatus snapshot={e.status} />
-                          </td>
-                          <td>
-                            <span
-                              className={`badge ${e.availability !== "available" || e.issue || !e.status || e.status.counts.conflicted ? "warning" : e.status && e.status.counts.staged + e.status.counts.unstaged + e.status.counts.untracked > 0 ? "modified" : "success"}`}
-                            >
-                              {overviewStatus(e) ?? "Not observed"}
-                            </span>
-
-                            {e.issue && (
-                              <small className="issue">{e.issue.message}</small>
+                            {nav.overview_details && (
+                              <small className="table-path">
+                                {e.status
+                                  ? `Observed ${new Date(e.status.observed_at_ms).toLocaleTimeString()}`
+                                  : "Not observed"}
+                              </small>
                             )}
                           </td>
+                          {nav.overview_details && (
+                            <>
+                              {" "}
+                              <td title="Local comparison against cached upstream; not a live server observation">
+                                {e.status?.tracking?.ahead ?? "—"}
+                              </td>
+                              <td title="Local comparison against cached upstream; not a live server observation">
+                                {e.status?.tracking?.behind ?? "—"}
+                              </td>
+                            </>
+                          )}
+                          <td>
+                            <RepositoryRemoteStatus
+                              snapshot={e.status}
+                              compact
+                            />
+                          </td>
+                          {nav.overview_details && (
+                            <>
+                              {" "}
+                              <td>
+                                <span
+                                  className={`badge ${e.availability !== "available" || e.issue || !e.status || e.status.counts.conflicted ? "warning" : e.status && e.status.counts.staged + e.status.counts.unstaged + e.status.counts.untracked > 0 ? "modified" : "success"}`}
+                                >
+                                  {overviewStatus(e) ?? "Not observed"}
+                                </span>
+
+                                {e.issue && (
+                                  <small className="issue">
+                                    {e.issue.message}
+                                  </small>
+                                )}
+                              </td>
+                            </>
+                          )}
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  {visible.length === 0 && (
-                    <div className="empty">
-                      <h2>
-                        {workspace
-                          ? "No matching repositories"
-                          : "Your workspace starts here"}
-                      </h2>
-                      <p>
-                        {workspace
-                          ? "Adjust filters or rescan the selected root."
-                          : "Choose a project folder. Discovery and monitoring do not modify Git repositories."}
-                      </p>
-                      {!workspace && (
-                        <button
-                          className="primary"
-                          onClick={() => void act(create)}
-                        >
-                          Open workspace folder…
-                        </button>
-                      )}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="tree">
@@ -1351,6 +2238,14 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               bridge={bridge}
               workspace={workspace!}
               entry={entry}
+              onWorktreeChange={(updated) => {
+                if (context.current === workspace)
+                  setEntries((current) =>
+                    current.map((item) =>
+                      item.id === updated.id ? updated : item,
+                    ),
+                  );
+              }}
               nav={nav}
               setNav={setNav}
               setDraft={(message) => updateDraft(entry.id, message, workspace)}
@@ -1360,6 +2255,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               propose={propose}
               resultsRevision={resultsRevision}
               writeEnabled={writesEnabled}
+              onOperationResults={() => void historyList()}
               pushPlanning={
                 workspace ? (
                   <PushDependencyPlanner
@@ -1392,57 +2288,57 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           )}
         </main>
       </div>
-      <footer>
-        <span className="monitor">
-          <span className="dot clean" />
-          {monitor}
-        </span>
-        <span>
-          {closing
-            ? "Saving drafts and closing…"
-            : busy
-              ? "Core request in progress"
-              : writeBusy
-                ? "Git operation in progress"
-                : !writesEnabled
-                  ? "Git operations unavailable in this build"
-                  : "Local inspection · no automatic remote operations"}
-        </span>
-        <button
-          onClick={() =>
-            void act(async () => {
-              await bridge.cancel();
-              setWriteBusy(false);
-            })
-          }
-          disabled={!busy && !writeBusy}
-        >
-          Cancel current operation
-        </button>
-        <span>{entries.length} repositories</span>
-      </footer>
+      {workspace ? (
+        <footer inert={loading}>
+          <span className="monitor">
+            <span className="dot clean" />
+            {monitor}
+          </span>
+          <span>
+            {closing
+              ? "Saving drafts and closing…"
+              : busy
+                ? "Core request in progress"
+                : writeBusy
+                  ? "Git operation in progress"
+                  : !writesEnabled
+                    ? "Git operations unavailable in this build"
+                    : "Local inspection · no automatic remote operations"}
+          </span>
+          <button
+            onClick={() =>
+              void act(async () => {
+                await bridge.cancel();
+                setWriteBusy(false);
+              })
+            }
+            disabled={!busy && !writeBusy}
+          >
+            Cancel current operation
+          </button>
+          <span>{entries.length} repositories</span>
+        </footer>
+      ) : (
+        <footer inert={loading}>No workspace open</footer>
+      )}
     </div>
   );
 }
 function Metric({
   label,
   count,
-  symbol,
-  warning = false,
+  active,
+  onSelect,
 }: {
   label: string;
   count: number;
-  symbol: ReactNode;
-  warning?: boolean;
+  active: boolean;
+  onSelect: () => void;
 }) {
   return (
-    <div className={`metric ${warning ? "warning" : ""}`}>
-      <span className="metric-symbol">{symbol}</span>
-      <div>
-        <strong>{count}</strong>
-        <span>{label}</span>
-      </div>
-    </div>
+    <button className="summary-filter" aria-pressed={active} onClick={onSelect}>
+      <strong>{count}</strong> {label}
+    </button>
   );
 }
 function Tree({
@@ -1482,6 +2378,12 @@ function Tree({
               <button onClick={() => open(node.entry!)}>
                 <RepositoryIcon /> {repoName(node.entry)}
               </button>
+              <span className="branch">
+                {node.entry.status?.branch?.replace("refs/heads/", "") ??
+                  "Branch unavailable"}
+              </span>
+              <RepositoryWorkingState entry={node.entry} />
+              <RepositoryRemoteStatus snapshot={node.entry.status} compact />
             </div>
           )}
           {node.children.map((n) => (
@@ -1507,9 +2409,12 @@ function Tree({
           <button onClick={() => open(node.entry!)}>
             <RepositoryIcon /> {node.label}
           </button>
-          <span className="muted">
-            {node.entry.status?.branch ?? node.entry.availability}
+          <span className="branch">
+            {node.entry.status?.branch?.replace("refs/heads/", "") ??
+              "Branch unavailable"}
           </span>
+          <RepositoryWorkingState entry={node.entry} />
+          <RepositoryRemoteStatus snapshot={node.entry.status} compact />
         </div>
       ) : (
         <span>{node.label}</span>
@@ -1518,6 +2423,7 @@ function Tree({
   );
 }
 function Repository({
+  onWorktreeChange,
   bridge,
   workspace,
   entry,
@@ -1531,12 +2437,14 @@ function Repository({
   writeEnabled,
   resultsRevision,
   pushPlanning,
+  onOperationResults,
 }: {
   bridge: Bridge;
   workspace: string;
   entry: StoredWorktree;
+  onWorktreeChange: (updated: StoredWorktree) => void;
   nav: DesktopState;
-  setNav: (n: DesktopState) => void;
+  setNav: Dispatch<SetStateAction<DesktopState>>;
   setDraft: (message: string) => void;
   beginDraftUpdate: () => (message: string) => boolean;
   act: (f: () => Promise<void>) => Promise<void>;
@@ -1549,9 +2457,17 @@ function Repository({
   writeEnabled: boolean;
   resultsRevision: number;
   pushPlanning?: ReactNode;
+  onOperationResults?: () => void;
 }) {
   const tab = nav.tabs.find((t) => t.worktree === entry.id)!;
+  const currentView = repositoryView(nav);
   const [historyRefresh, setHistoryRefresh] = useState(0);
+  const [reviewRefreshed, setReviewRefreshed] = useState(false);
+  const [staleCommit, setStaleCommit] = useState<{
+    request: Extract<WriteRequest, { kind: "commit" }>;
+    count: number;
+    message: string;
+  } | null>(null);
   const [staging, setStaging] = useState<{
     kind: "stage" | "unstage";
     owner: symbol;
@@ -1570,32 +2486,33 @@ function Repository({
     null,
   );
   const policy = policyOverride ?? "execute";
-  const [commitDetail, setCommitDetail] = useState<CommitDetail | null>(null);
+  const [historyWidth, setHistoryWidth] = useState(35);
   const [signing, setSigning] = useState<"configured" | "unsigned">(
     "configured",
   );
   const area = useRef<HTMLDivElement>(null);
-  const changesArea = useRef<HTMLDivElement>(null);
-  const [changesHeight, setChangesHeight] = useState<number>();
-  const fitChanges = useCallback(() => {
-    const grid = changesArea.current;
-    if (!grid) return;
-    const bottom =
-      document.querySelector("footer")?.getBoundingClientRect().top ??
-      window.innerHeight;
-    setChangesHeight(
-      Math.max(300, Math.floor(bottom - grid.getBoundingClientRect().top - 24)),
-    );
+  const heading = useRef<HTMLHeadingElement>(null);
+  const panelId = useId();
+  const [filesWidth, setFilesWidth] = useState(25);
+  const [composerWidth, setComposerWidth] = useState(28);
+  const [fileFilter, setFileFilter] = useState("");
+  const [ignoreNotice, setIgnoreNotice] = useState("");
+  const filenameInput = useRef<HTMLInputElement>(null);
+  const [repositoryTask, setRepositoryTask] = useState<string | null>(null);
+  const [taskOwner, setTaskOwner] = useState<symbol | null>(null);
+  const [cancellingTask, setCancellingTask] = useState(false);
+  const [inspectionLoading, setInspectionLoading] = useState(false);
+  const [inspectionError, setInspectionError] = useState("");
+  const [previewComplete, setPreviewComplete] = useState(true);
+  const [viewingContents, setViewingContents] = useState(false);
+  const [inspectionRevision, setInspectionRevision] = useState(0);
+  const readGeneration = useRef(0);
+  const invalidateRead = useCallback(() => {
+    ++readGeneration.current;
   }, []);
-  useLayoutEffect(fitChanges);
   useEffect(() => {
-    window.addEventListener("resize", fitChanges);
-    document.addEventListener("toggle", fitChanges, true);
-    return () => {
-      window.removeEventListener("resize", fitChanges);
-      document.removeEventListener("toggle", fitChanges, true);
-    };
-  }, [fitChanges]);
+    heading.current?.focus();
+  }, [entry.id]);
   useEffect(() => {
     if (area.current) area.current.scrollTop = tab.scroll;
   }, [entry.id, tab.scroll]);
@@ -1604,11 +2521,17 @@ function Repository({
     entry.status?.changes.some(
       (c) => JSON.stringify(c.path) === selectedPath && c.index === "?",
     ) ?? false;
+  const previewOnly =
+    tab.source === "working_tree" &&
+    (observedUntracked ||
+      !entry.status?.changes.some(
+        (change) => JSON.stringify(change.path) === selectedPath,
+      ));
   const inspectionContext = JSON.stringify([
-    tab.view,
-    tab.view === "history"
+    currentView,
+    currentView === "history"
       ? [tab.commit, tab.parent]
-      : [tab.path, tab.source, observedUntracked],
+      : [tab.path, tab.source, observedUntracked, previewOnly],
   ]);
   const [inspectedContext, setInspectedContext] = useState(inspectionContext);
   // Discard the previous selection's content before rendering the new context.
@@ -1616,111 +2539,146 @@ function Repository({
     setInspectedContext(inspectionContext);
     setPatch(null);
     setPreview("");
-    setCommitDetail(null);
   }
   useEffect(() => {
-    if (tab.view !== "changes" || !tab.path) return;
+    if (currentView !== "changes" || !tab.path) return;
     let live = true;
+    invalidateRead();
     const path = JSON.parse(selectedPath) as NativePath;
-    void act(async () => {
-      const request = observedUntracked
-        ? bridge.request({
-            kind: "preview",
-            workspace,
-            worktree: entry.id,
-            path,
-          })
-        : bridge.request({
-            kind: "diff",
-            workspace,
-            worktree: entry.id,
-            mode: { kind: tab.source === "index" ? "staged" : "unstaged" },
-            path,
-          });
-      await request
-        .then((data) => {
-          if (!live) return;
-          if (data.kind === "preview") {
-            setPatch(null);
-            setPreview(
-              data.value.binary
-                ? "Binary untracked file"
-                : `Untracked working-file preview\n${bytes(data.value.bytes)}`,
-            );
-          } else {
-            setPatch(value(data, "diff"));
-            setPreview("");
-          }
-        })
-        .catch((e) => {
-          if (live) setPreview(String(e));
-        });
-    });
+    void (async () => {
+      if (!live) return;
+      setInspectionLoading(true);
+      setInspectionError("");
+      setPatch(null);
+      setPreview("");
+      setViewingContents(false);
+      try {
+        const data = previewOnly
+          ? await bridge.request({
+              kind: "preview",
+              workspace,
+              worktree: entry.id,
+              path,
+            })
+          : await bridge.request({
+              kind: "diff",
+              workspace,
+              worktree: entry.id,
+              mode: { kind: tab.source === "index" ? "staged" : "unstaged" },
+              path,
+            });
+        if (!live) return;
+        if (data.kind === "preview") {
+          setPreview(
+            data.value.binary
+              ? "Binary file — text preview unavailable."
+              : bytes(data.value.bytes),
+          );
+          setPreviewComplete(data.value.complete);
+        } else setPatch(value(data, "diff"));
+      } catch (error) {
+        if (live) setInspectionError(String(error));
+      } finally {
+        if (live) setInspectionLoading(false);
+      }
+    })();
     return () => {
       live = false;
+      invalidateRead();
     };
   }, [
     bridge,
     workspace,
     entry.id,
-    tab.view,
+    currentView,
     tab.path,
     selectedPath,
     tab.source,
-    observedUntracked,
-    act,
+    previewOnly,
+    inspectionRevision,
+    invalidateRead,
   ]);
-  useEffect(() => {
-    if (tab.view !== "history" || !tab.commit) return;
-    const oid = tab.commit;
-    let live = true;
-    void act(async () => {
-      await bridge
-        .request({
-          kind: "commit",
+  function toggleInspection(path: NativePath, source: ContentSource) {
+    const alreadyInspected =
+      tab.path && pathKey(tab.path) === pathKey(path) && tab.source === source;
+    if (alreadyInspected) {
+      setInspectionLoading(false);
+      setInspectionError("");
+      setViewingContents(false);
+    } else setInspectionRevision((revision) => revision + 1);
+    setNav(
+      updateTab(nav, entry.id, {
+        path: alreadyInspected ? null : path,
+        source,
+        scroll: 0,
+      }),
+    );
+  }
+  async function showFileContents() {
+    if (!tab.path) return;
+    setViewingContents(true);
+    const generation = ++readGeneration.current;
+    setInspectionLoading(true);
+    setInspectionError("");
+    try {
+      const p = value(
+        await bridge.request({
+          kind: "preview",
           workspace,
           worktree: entry.id,
-          oid,
-        })
-        .then(async (data) => {
-          const commit = value(data, "commit");
-          if (!live) return;
-          setCommitDetail(commit);
-          setPreview(
-            `${bytes(commit.message)}\n\nAuthor: ${bytes(commit.author)}\nParents: ${commit.parents.map((p) => p.hex).join(", ") || "Root commit"}`,
-          );
-          const parent = tab.parent
-            ? commit.parents.find((p) => p.hex === tab.parent)
-            : commit.parents[0];
-          if (tab.parent && !parent)
-            throw new Error("Saved comparison parent is no longer valid");
-          const diff = value(
-            await bridge.request({
-              kind: "diff",
+          path: tab.path,
+        }),
+        "preview",
+      );
+      if (generation !== readGeneration.current) return;
+      setPatch(null);
+      setViewingContents(true);
+      setPreview(
+        p.binary ? "Binary file — text preview unavailable." : bytes(p.bytes),
+      );
+      setPreviewComplete(p.complete);
+    } catch (error) {
+      if (generation === readGeneration.current)
+        setInspectionError(String(error));
+    } finally {
+      if (generation === readGeneration.current) setInspectionLoading(false);
+    }
+  }
+  function ignoreFile(path: NativePath) {
+    const owner = Symbol("ignore file");
+    setTaskOwner(owner);
+    setRepositoryTask("Updating .gitignore…");
+    setIgnoreNotice("");
+    void act(async () => {
+      try {
+        const updated = value(
+          await bridge.request(
+            {
+              kind: "ignore_untracked",
               workspace,
               worktree: entry.id,
-              mode: {
-                kind: "historical",
-                commit: commit.oid,
-                parent: parent ?? null,
-              },
-            }),
-            "diff",
-          );
-          if (live) setPatch(diff);
-        })
-        .catch((e) => {
-          if (live) setPreview(String(e));
-        });
+              path,
+            },
+            owner,
+          ),
+          "refreshed",
+        );
+        onWorktreeChange(updated);
+        if (tab.path && pathKey(tab.path) === pathKey(path))
+          setNav(updateTab(nav, entry.id, { path: null, scroll: 0 }));
+        setIgnoreNotice(
+          `Added ${pathText(path)} to .gitignore. The file remains on disk.`,
+        );
+      } finally {
+        setRepositoryTask(null);
+        setTaskOwner(null);
+        setCancellingTask(false);
+      }
     });
-    return () => {
-      live = false;
-    };
-  }, [bridge, workspace, entry.id, tab.view, tab.commit, tab.parent, act]);
-  async function diff(path: NativePath, source: ContentSource) {
-    setNav(updateTab(nav, entry.id, { path, source, scroll: 0 }));
   }
   function select(next: Set<string>) {
+    setStaleCommit(null);
+    setReviewRefreshed(false);
     setSelectionTransfer(null);
     setSelection(next);
   }
@@ -1732,9 +2690,24 @@ function Repository({
   const stageSelection = actionSelection(checkedRows, "stage");
   const unstageSelection = actionSelection(checkedRows, "unstage");
   const commitSelection = actionSelection(checkedRows, "commit");
-  const firstFileSource = rows.some((row) => row.source === "index")
-    ? "index"
-    : "working_tree";
+  const filteredRows = rows.filter((row) =>
+    `${pathText(row.change.path)} ${row.original ? pathText(row.original) : ""}`
+      .toLocaleLowerCase()
+      .includes(fileFilter.trim().toLocaleLowerCase()),
+  );
+  const clean =
+    !!entry.status && entry.availability === "available" && !rows.length;
+  const overlapping = checkedRows.filter(
+    (row) =>
+      row.source === "index" &&
+      checkedRows.some(
+        (other) =>
+          other.source === "working_tree" &&
+          other.paths.some((path) =>
+            row.paths.some((staged) => pathKey(path) === pathKey(staged)),
+          ),
+      ),
+  );
   const someFilesSelected = checkedRows.length > 0;
   const allFilesSelected =
     someFilesSelected && checkedRows.length === selectableRows.length;
@@ -1765,11 +2738,17 @@ function Repository({
     setSelection(next);
     if (transfer) setSelectionTransfer(null);
   }
-  async function changeStaging(kind: "stage" | "unstage") {
-    const { count, selected } =
-      kind === "stage" ? stageSelection : unstageSelection;
-    if (!count) return;
+  async function changeStaging(
+    kind: "stage" | "unstage",
+    targetRows = checkedRows,
+  ) {
+    const { count, selected } = actionSelection(targetRows, kind);
+    if (writeBlocked || staging || !count) return;
     const paths = selected.map((item) => item.path);
+    setStaleCommit(null);
+    const includedPaths = targetRows
+      .filter((row) => selection.has(row.key))
+      .flatMap((row) => row.paths);
     const owner = Symbol(kind);
     setStaging({ kind, count, owner });
     try {
@@ -1778,7 +2757,7 @@ function Repository({
           setSelectionTransfer({
             before: changeContext,
             target: kind === "stage" ? "index" : "working_tree",
-            paths: new Set(paths.map(pathKey)),
+            paths: new Set(includedPaths.map(pathKey)),
           });
         }
       });
@@ -1789,16 +2768,221 @@ function Repository({
   }
 
   const draft = nav.drafts[entry.id] ?? "";
+  const stagedIncluded = commitSelection.selected.filter(
+    (item) => item.source === "index",
+  ).length;
+  const workingIncluded = commitSelection.selected.filter(
+    (item) => item.source === "working_tree",
+  ).length;
+  const commitBlockedReason = !writeEnabled
+    ? "Git operations are unavailable in this build."
+    : busy
+      ? "Wait for the current operation to finish."
+      : !commitSelection.count
+        ? clean
+          ? "There are no changes to commit."
+          : "Include the changes you want to commit."
+        : !draft.trim()
+          ? "Enter a commit message."
+          : "";
+  async function reviewCommit(
+    request: Extract<WriteRequest, { kind: "commit" }>,
+    count: number,
+    refresh = false,
+  ) {
+    if (writeBlocked || !request.message.trim()) return;
+    const owner = Symbol("commit");
+    setTaskOwner(owner);
+    setStaleCommit(null);
+    setRepositoryTask(
+      refresh ? "Refreshing repository…" : "Processing commit…",
+    );
+    await act(async () => {
+      try {
+        if (refresh) {
+          const updated = value(
+            await bridge.request(
+              { kind: "refresh", workspace, worktree: entry.id },
+              owner,
+            ),
+            "refreshed",
+          );
+          onWorktreeChange(updated);
+          if (updated.availability !== "available" || !updated.status)
+            throw new Error(
+              "Repository status is unavailable. No commit was created. Refresh the repository before reviewing again.",
+            );
+          const keyOf = (item: { path: NativePath; source: ContentSource }) =>
+            JSON.stringify([item.source, pathKey(item.path)]);
+          const expected = new Set(request.selected.map(keyOf));
+          const eligibleRows = changeRows(updated.status.changes).filter(
+            (row) =>
+              row.paths.every((path) =>
+                expected.has(keyOf({ path, source: row.source })),
+              ),
+          );
+          const fresh = actionSelection(eligibleRows, "commit");
+          const actual = new Set(fresh.selected.map(keyOf));
+          if (
+            !actual.size ||
+            actual.size !== expected.size ||
+            [...expected].some((key) => !actual.has(key))
+          )
+            throw new Error(
+              "The selected files or their staged/working versions are no longer available to commit. No commit was created. Check the refreshed file list and choose the files to review again.",
+            );
+          setSelection(new Set(eligibleRows.map((row) => row.key)));
+          setSelectionTransfer(null);
+          const first = fresh.selected[0];
+          setNav((current) =>
+            updateTab(current, entry.id, {
+              path: first.path,
+              source: first.source,
+              scroll: 0,
+            }),
+          );
+          setInspectionRevision((current) => current + 1);
+          setReviewRefreshed(true);
+          return;
+        }
+        const completed = await propose(request, count, owner);
+        if (completed) {
+          setSelection(new Set());
+          setSelectionTransfer(null);
+          setInspectionLoading(false);
+          setInspectionError("");
+          setViewingContents(false);
+        }
+      } catch (error) {
+        if (error instanceof StaleCommitReviewError)
+          setStaleCommit({ request, count, message: error.message });
+        else throw error;
+      } finally {
+        setRepositoryTask(null);
+        setTaskOwner(null);
+        setCancellingTask(false);
+      }
+    });
+  }
+  const views = ["changes", "history", "remotes"] as const;
   return (
     <section className="repository">
+      {reviewRefreshed && (
+        <div role="status" className="operation-feedback">
+          <p>
+            Repository refreshed. Inspect the updated file contents, then choose
+            Review commit… to continue. No commit has been created.
+          </p>
+          <button
+            aria-label="Dismiss refreshed review notice"
+            onClick={() => setReviewRefreshed(false)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {staleCommit && (
+        <div role="alert" className="error stale-commit-review">
+          <div>
+            <strong>File changed since review</strong>
+            <p>{staleCommit.message}</p>
+            {staleCommit.request.selected.some(
+              ({ path }) => pathText(path).split("/").at(-1) === ".DS_Store",
+            ) && <p>Finder can update .DS_Store automatically.</p>}
+          </div>
+          <button
+            disabled={writeBlocked || !draft.trim()}
+            onClick={() =>
+              void reviewCommit(
+                {
+                  ...staleCommit.request,
+                  message: draft,
+                  hooks: policy,
+                  signing,
+                },
+                staleCommit.count,
+                true,
+              )
+            }
+          >
+            Refresh and review again
+          </button>
+          <button
+            onClick={() => {
+              setStaleCommit(null);
+              onOperationResults?.();
+            }}
+          >
+            View Operation results
+          </button>
+          <button
+            aria-label="Dismiss stale commit error"
+            onClick={() => setStaleCommit(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      <RefreshingOverlay
+        open={!!repositoryTask || !!staging}
+        label="Repository operation"
+        message={
+          repositoryTask ??
+          (cancellingStage
+            ? "Cancelling…"
+            : staging?.kind === "stage"
+              ? `Staging ${staging.count} ${staging.count === 1 ? "file" : "files"}…`
+              : `Unstaging ${staging?.count ?? 0} ${staging?.count === 1 ? "file" : "files"}…`)
+        }
+      >
+        {taskOwner && (
+          <button
+            disabled={cancellingTask}
+            onClick={() => {
+              setCancellingTask(true);
+              void act(async () => {
+                try {
+                  await bridge.cancel(taskOwner);
+                } catch (error) {
+                  setCancellingTask(false);
+                  throw error;
+                }
+              });
+            }}
+          >
+            {cancellingTask ? "Cancelling…" : "Cancel operation"}
+          </button>
+        )}
+        {staging && (
+          <button
+            disabled={cancellingStage}
+            onClick={() => {
+              setCancellingStage(true);
+              void act(async () => {
+                try {
+                  await bridge.cancel(staging.owner);
+                } catch (error) {
+                  setCancellingStage(false);
+                  throw error;
+                }
+              });
+            }}
+          >
+            {cancellingStage ? "Cancelling…" : "Cancel"}
+          </button>
+        )}
+      </RefreshingOverlay>
       <div className="page-title">
         <div>
-          <span className="eyebrow">REPOSITORY</span>
-          <h1>
+          <h1 ref={heading} tabIndex={-1}>
             {repoName(entry)}{" "}
             <span className="badge modified">
               {entry.status?.branch?.replace("refs/heads/", "") ??
-                "Detached / unavailable"}
+                (entry.status?.detached
+                  ? "Detached HEAD"
+                  : entry.status?.unborn
+                    ? "No commits yet"
+                    : "Branch unavailable")}
             </span>
           </h1>
           <button
@@ -1815,43 +2999,91 @@ function Repository({
               })
             }
           >
-            {pathText(entry.display_path)}
+            {pathText(entry.metadata.root)}
           </button>
         </div>
         <button
-          disabled={busy}
-          onClick={() =>
+          disabled={busy || !!repositoryTask}
+          onClick={() => {
+            const owner = Symbol("repository refresh");
+            setTaskOwner(owner);
+            setRepositoryTask("Refreshing…");
             void act(async () => {
-              await bridge.request({
-                kind: "refresh",
-                workspace,
-                worktree: entry.id,
-              });
-              setHistoryRefresh(historyRefresh + 1);
-            })
-          }
+              try {
+                await bridge.request(
+                  {
+                    kind: "refresh",
+                    workspace,
+                    worktree: entry.id,
+                  },
+                  owner,
+                );
+                setHistoryRefresh((current) => current + 1);
+                setInspectionRevision((current) => current + 1);
+              } finally {
+                setRepositoryTask(null);
+                setTaskOwner(null);
+                setCancellingTask(false);
+              }
+            });
+          }}
         >
-          ↻ Local refresh
+          Refresh repository
         </button>
       </div>
-      <div className="repository-tabs">
+      <div
+        className="repository-tabs"
+        role="tablist"
+        aria-label="Repository views"
+        onKeyDown={(event) => {
+          const delta =
+            event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+          if (!delta && event.key !== "Home" && event.key !== "End") return;
+          event.preventDefault();
+          const next =
+            event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? 2
+                : (views.findIndex((view) => view === currentView) +
+                    delta +
+                    views.length) %
+                  views.length;
+          setNav(updateTab(nav, entry.id, { view: views[next] }));
+          event.currentTarget
+            .querySelectorAll<HTMLButtonElement>('[role="tab"]')
+            [next]?.focus();
+        }}
+      >
         <button
-          aria-pressed={tab.view === "changes"}
-          className={tab.view === "changes" ? "active" : ""}
+          role="tab"
+          id={`${panelId}-changes`}
+          aria-controls={panelId}
+          aria-selected={currentView === "changes"}
+          tabIndex={currentView === "changes" ? 0 : -1}
+          className={currentView === "changes" ? "active" : ""}
           onClick={() => setNav(updateTab(nav, entry.id, { view: "changes" }))}
         >
           Changes <span>{changes?.length ?? 0}</span>
         </button>
         <button
-          aria-pressed={tab.view === "history"}
-          className={tab.view === "history" ? "active" : ""}
+          role="tab"
+          id={`${panelId}-history`}
+          aria-controls={panelId}
+          aria-selected={currentView === "history"}
+          tabIndex={currentView === "history" ? 0 : -1}
+          className={currentView === "history" ? "active" : ""}
           onClick={() => setNav(updateTab(nav, entry.id, { view: "history" }))}
         >
           History
         </button>
         <button
-          aria-pressed={tab.view === "remotes"}
-          className={tab.view === "remotes" ? "active" : ""}
+          role="tab"
+          id={`${panelId}-remotes`}
+          aria-controls={panelId}
+          aria-selected={currentView === "remotes"}
+          tabIndex={currentView === "remotes" ? 0 : -1}
+          className={currentView === "remotes" ? "active" : ""}
           onClick={() => setNav(updateTab(nav, entry.id, { view: "remotes" }))}
         >
           Remotes
@@ -1862,93 +3094,101 @@ function Repository({
           {entry.issue.message}
         </p>
       )}
-      {tab.view === "remotes" ? (
-        <RemoteInspector
-          revision={resultsRevision}
-          bridge={bridge}
-          workspace={workspace}
-          worktree={entry.id}
-          busy={busy}
-          act={act}
-          enabled={writeEnabled}
-          pushPlanning={pushPlanning}
-        />
-      ) : tab.view === "changes" ? (
-        <div
-          className="changes-grid"
-          ref={changesArea}
-          style={{ height: changesHeight }}
-        >
-          <div className="files">
-            <div className="section-title">
-              <h2>Changed files</h2>
-              <span>{commitSelection.count} selected</span>
-            </div>
-            <div className="file-actions">
-              <button
-                disabled={writeBlocked || !stageSelection.count}
-                aria-busy={staging?.kind === "stage"}
-                onClick={() => void changeStaging("stage")}
-              >
-                {staging?.kind === "stage" ? "Staging…" : "Stage"}
-              </button>
-              <button
-                disabled={writeBlocked || !unstageSelection.count}
-                aria-busy={staging?.kind === "unstage"}
-                onClick={() => void changeStaging("unstage")}
-              >
-                {staging?.kind === "unstage" ? "Unstaging…" : "Unstage"}
-              </button>
-              {staging && (
-                <div className="operation-progress">
-                  <WorkingStatus
-                    label={
-                      cancellingStage
-                        ? "Cancelling…"
-                        : `${staging.kind === "stage" ? "Staging" : "Unstaging"} ${staging.count} ${staging.count === 1 ? "file" : "files"}…`
-                    }
-                  />
-                  <button
-                    disabled={cancellingStage}
-                    onClick={() => {
-                      setCancellingStage(true);
-                      void act(async () => {
-                        try {
-                          await bridge.cancel(staging.owner);
-                        } catch (error) {
-                          setCancellingStage(false);
-                          throw error;
-                        }
-                      });
-                    }}
-                  >
-                    {cancellingStage ? "Cancelling…" : "Cancel"}
-                  </button>
-                </div>
+      <div
+        className="repository-panel"
+        role="tabpanel"
+        id={panelId}
+        aria-labelledby={`${panelId}-${currentView}`}
+      >
+        {currentView === "remotes" ? (
+          <RemoteInspector
+            revision={resultsRevision}
+            snapshot={entry.status}
+            onOperationResults={onOperationResults}
+            bridge={bridge}
+            workspace={workspace}
+            worktree={entry.id}
+            busy={busy}
+            act={act}
+            enabled={writeEnabled}
+            pushPlanning={pushPlanning}
+          />
+        ) : currentView === "changes" ? (
+          <div
+            className="changes-grid"
+            style={
+              {
+                "--files-width": `${filesWidth}%`,
+                "--composer-width": `${composerWidth}%`,
+              } as CSSProperties
+            }
+          >
+            <div className="files">
+              <div className="section-title">
+                <h2>Changed files</h2>
+                <span>
+                  {commitSelection.count}{" "}
+                  {commitSelection.count === 1 ? "file" : "files"} included
+                </span>
+              </div>
+              {ignoreNotice && (
+                <p className="file-ignore-notice" role="status">
+                  {ignoreNotice}
+                </p>
               )}
-            </div>
-            <div
-              className="file-list"
-              tabIndex={0}
-              aria-label="Changed file list"
-            >
-              {(["index", "working_tree"] as const).map((source) => (
-                <div className="file-group" key={source}>
-                  <h3>
-                    {source === "index"
-                      ? "Staged · HEAD ↔ index"
-                      : "Unstaged / untracked · index ↔ worktree"}
-                  </h3>
-                  {source === firstFileSource && (
-                    <div className="file-row file-selection-toggle">
+              {clean ? (
+                <div className="changes-clean" role="status">
+                  <strong>Working tree clean</strong>
+                  <p>There are no local changes to commit.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="changes-file-filter">
+                    <label htmlFor={`${panelId}-files`}>
+                      Find a changed file
+                    </label>
+                    <div className="search-with-clear">
+                      <input
+                        id={`${panelId}-files`}
+                        ref={filenameInput}
+                        type="search"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={fileFilter}
+                        onChange={(event) => setFileFilter(event.target.value)}
+                      />
+                      <button
+                        aria-label="Clear filename filter"
+                        disabled={!fileFilter}
+                        onClick={() => {
+                          setFileFilter("");
+                          filenameInput.current?.focus();
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <p role="status">
+                      {filteredRows.length} of {rows.length} file versions shown
+                      ·{" "}
+                      {
+                        checkedRows.filter((row) => !filteredRows.includes(row))
+                          .length
+                      }{" "}
+                      included versions hidden
+                    </p>
+                  </div>
+                  <div className="file-inclusion-actions">
+                    <button
+                      disabled={busy || !someFilesSelected}
+                      onClick={() => select(new Set())}
+                    >
+                      Clear inclusion
+                    </button>
+                    <label className="file-selection-toggle">
                       <input
                         type="checkbox"
-                        aria-label="Select all changed files"
-                        title={
-                          allFilesSelected
-                            ? "Clear file selection"
-                            : "Select all files"
-                        }
+                        aria-label="Include all changed files"
                         disabled={busy || !selectableRows.length}
                         checked={allFilesSelected}
                         ref={(input) => {
@@ -1966,226 +3206,530 @@ function Repository({
                           )
                         }
                       />
-                    </div>
-                  )}
-                  {rows
-                    .filter((row) => row.source === source)
-                    .map(({ change: c, key, original }) => (
-                      <div className="file-row" key={key}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Include ${pathText(c.path)} from ${source}`}
-                          disabled={c.conflict || busy}
-                          checked={!c.conflict && selection.has(key)}
-                          onChange={() => {
-                            const next = new Set(selection);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
-                            select(next);
-                          }}
-                        />
-                        <button
-                          onClick={() => void act(() => diff(c.path, source))}
-                        >
-                          {original && `${pathText(original)} → `}
-                          {pathText(c.path)}
-                        </button>
-                        <FileStatus change={c} source={source} />
-                      </div>
-                    ))}
-                </div>
-              ))}
-              {!changes?.length && (
-                <p className="muted">No observed changes.</p>
-              )}
-            </div>
-          </div>
-          <div className="diff-panel">
-            <div className="section-title">
-              <h2>
-                {tab.path ? pathText(tab.path) : "Select a file to inspect"}
-              </h2>
-              {patch && <span className="badge">{patch.mode.kind}</span>}
-            </div>
-            <div
-              className="patch"
-              ref={area}
-              onScroll={(e) => {
-                if (Math.abs(e.currentTarget.scrollTop - tab.scroll) > 100)
-                  setNav(
-                    updateTab(nav, entry.id, {
-                      scroll: e.currentTarget.scrollTop,
-                    }),
-                  );
-              }}
-            >
-              {patch ? (
-                <pre>{bytes(patch.patch)}</pre>
-              ) : (
-                <div className="empty">
-                  <p>Diffs are read through restricted Core services.</p>
-                  <p>
-                    Binary contents, mode changes and gitlinks are reported
-                    explicitly.
+                      Include all changed files
+                    </label>
+                  </div>
+                  <p className="file-selection-help">
+                    Check boxes to include changes in the commit. Click a
+                    filename to inspect it. Group actions use the included
+                    versions; each row also has its own Stage or Unstage button.
                   </p>
+                  {!!entry.status?.counts.conflicted && (
+                    <p className="changes-conflict" role="status">
+                      {entry.status.counts.conflicted} conflicted files. Resolve
+                      conflicts in your editor, then refresh. Conflicted files
+                      cannot be included.
+                    </p>
+                  )}
+                </>
+              )}
+              <div
+                className="file-list"
+                tabIndex={0}
+                aria-label="Changed file list"
+              >
+                {!clean &&
+                  (["index", "working_tree"] as const).map((source) => (
+                    <details className="file-group" key={source} open>
+                      <summary>
+                        {source === "index"
+                          ? "Staged changes"
+                          : "Unstaged changes and new files"}{" "}
+                        ({rows.filter((row) => row.source === source).length})
+                      </summary>
+                      <button
+                        aria-busy={
+                          staging?.kind ===
+                          (source === "index" ? "unstage" : "stage")
+                        }
+                        className="group-stage-action"
+                        disabled={
+                          writeBlocked ||
+                          !(source === "index"
+                            ? unstageSelection.count
+                            : stageSelection.count)
+                        }
+                        onClick={() =>
+                          void changeStaging(
+                            source === "index" ? "unstage" : "stage",
+                          )
+                        }
+                      >
+                        {staging?.kind ===
+                        (source === "index" ? "unstage" : "stage")
+                          ? source === "index"
+                            ? "Unstaging…"
+                            : "Staging…"
+                          : source === "index"
+                            ? `Unstage selected (${unstageSelection.count})`
+                            : `Stage selected (${stageSelection.count})`}
+                      </button>
+                      {!rows.some((row) => row.source === source) && (
+                        <p className="muted file-group-empty">
+                          {source === "index"
+                            ? "No staged changes."
+                            : "No unstaged changes or new files."}
+                        </p>
+                      )}
+                      {filteredRows
+                        .filter((row) => row.source === source)
+                        .map(({ change: c, key, original }) => (
+                          <div
+                            className={`file-row${tab.path && pathKey(tab.path) === pathKey(c.path) && tab.source === source ? " inspected" : ""}`}
+                            key={key}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Include ${pathText(c.path)} from ${source === "index" ? "staged changes" : "unstaged changes"}`}
+                              disabled={c.conflict || busy}
+                              title={
+                                c.conflict
+                                  ? "Resolve this conflict before including the file."
+                                  : undefined
+                              }
+                              checked={!c.conflict && selection.has(key)}
+                              onChange={() => {
+                                const next = new Set(selection);
+                                if (next.has(key)) next.delete(key);
+                                else next.add(key);
+                                select(next);
+                              }}
+                            />
+                            <button
+                              className="file-inspect"
+                              aria-current={
+                                tab.path &&
+                                pathKey(tab.path) === pathKey(c.path) &&
+                                tab.source === source
+                                  ? "true"
+                                  : undefined
+                              }
+                              onKeyDown={(event) => {
+                                if (
+                                  ![
+                                    "ArrowDown",
+                                    "ArrowUp",
+                                    "Home",
+                                    "End",
+                                  ].includes(event.key)
+                                )
+                                  return;
+                                event.preventDefault();
+                                const buttons = [
+                                  ...(event.currentTarget
+                                    .closest(".file-list")
+                                    ?.querySelectorAll<HTMLButtonElement>(
+                                      ".file-inspect",
+                                    ) ?? []),
+                                ];
+                                const index = buttons.indexOf(
+                                  event.currentTarget,
+                                );
+                                const next =
+                                  event.key === "Home"
+                                    ? 0
+                                    : event.key === "End"
+                                      ? buttons.length - 1
+                                      : Math.max(
+                                          0,
+                                          Math.min(
+                                            buttons.length - 1,
+                                            index +
+                                              (event.key === "ArrowDown"
+                                                ? 1
+                                                : -1),
+                                          ),
+                                        );
+                                if (next !== index) {
+                                  buttons[next]?.focus();
+                                  buttons[next]?.click();
+                                }
+                              }}
+                              onClick={() => {
+                                toggleInspection(c.path, source);
+                              }}
+                            >
+                              {original && `${pathText(original)} → `}
+                              {pathText(c.path)}
+                            </button>
+                            <button
+                              className="file-stage-action"
+                              aria-label={`${source === "index" ? "Unstage" : "Stage"} ${pathText(c.path)}`}
+                              title={
+                                source === "index"
+                                  ? "Unstage this file; keep its local contents"
+                                  : "Stage only this file"
+                              }
+                              disabled={writeBlocked || !!staging || c.conflict}
+                              onClick={() =>
+                                void changeStaging(
+                                  source === "index" ? "unstage" : "stage",
+                                  rows.filter((row) => row.key === key),
+                                )
+                              }
+                            >
+                              {source === "index" ? "Unstage" : "Stage"}
+                            </button>
+                            {source === "working_tree" &&
+                              c.index === "?" &&
+                              !c.conflict && (
+                                <button
+                                  className="file-ignore"
+                                  disabled={writeBlocked}
+                                  aria-label={`Add ${pathText(c.path)} to .gitignore`}
+                                  title="Add this exact path to .gitignore"
+                                  onClick={() => ignoreFile(c.path)}
+                                >
+                                  Ignore
+                                </button>
+                              )}
+                            <FileStatus change={c} source={source} />
+                          </div>
+                        ))}
+                    </details>
+                  ))}
+                {!clean && rows.length > 0 && !filteredRows.length && (
+                  <p className="file-group-empty" role="status">
+                    No matching files. Clear the filename filter to show all
+                    changes.
+                  </p>
+                )}
+                {!clean && !changes?.length && (
+                  <p className="clean-repository" role="status">
+                    {entry.status && entry.availability === "available"
+                      ? "Working tree clean. There are no local changes to commit."
+                      : "Repository status is unavailable. Refresh the repository to try again."}
+                  </p>
+                )}
+                <IgnoredFiles
+                  bridge={bridge}
+                  workspace={workspace}
+                  worktree={entry.id}
+                  revision={entry.status?.observed_at_ms ?? 0}
+                  busy={busy}
+                  writeEnabled={writeEnabled}
+                  act={act}
+                  inspectedPath={
+                    tab.source === "working_tree" ? (tab.path ?? null) : null
+                  }
+                  onInspect={(path) => toggleInspection(path, "working_tree")}
+                  onChanged={(updated) => {
+                    setIgnoreNotice("");
+                    onWorktreeChange(updated);
+                    if (
+                      tab.path &&
+                      !updated.status?.changes.some(
+                        (change) => pathKey(change.path) === pathKey(tab.path!),
+                      )
+                    )
+                      setNav(
+                        updateTab(nav, entry.id, { path: null, scroll: 0 }),
+                      );
+                  }}
+                />
+              </div>
+            </div>
+            <RepositoryPaneDivider
+              label="File list width"
+              value={filesWidth}
+              onChange={setFilesWidth}
+            />
+            <div className="diff-panel">
+              {tab.path && (
+                <div className="section-title">
+                  <div className="file-preview-title">
+                    <h2>{pathText(tab.path)}</h2>
+                    {tab.path && (
+                      <CopyFileName
+                        key={pathText(tab.path)}
+                        name={pathText(tab.path)}
+                      />
+                    )}
+                  </div>
+                  {tab.path && (
+                    <span className="badge">
+                      {viewingContents || (previewOnly && !observedUntracked)
+                        ? "Working file contents"
+                        : observedUntracked
+                          ? "New file contents"
+                          : tab.source === "index"
+                            ? "Staged changes"
+                            : "Unstaged changes"}
+                    </span>
+                  )}
                 </div>
               )}
-              {preview && <pre>{preview}</pre>}
-            </div>
-            {tab.path && (
-              <button
-                onClick={() =>
-                  void act(async () => {
-                    const p = value(
-                      await bridge.request({
-                        kind: "preview",
-                        workspace,
-                        worktree: entry.id,
-                        path: tab.path!,
-                      }),
-                      "preview",
-                    );
-                    setPreview(
-                      p.binary
-                        ? "Binary file — text preview unavailable"
-                        : bytes(p.bytes),
-                    );
-                  })
-                }
-              >
-                Read bounded working-file preview
-              </button>
-            )}
-          </div>
-          <aside className="composer">
-            <div className="section-title">
-              <h2>Commit composer</h2>
-            </div>
-            <div className="composer-content">
-              <CommitMessageEditor
-                actions={
-                  <AiCommitFill
-                    key={JSON.stringify([
-                      workspace,
-                      entry.id,
-                      commitSelection.selected,
-                    ])}
-                    bridge={bridge}
-                    workspace={workspace}
-                    worktree={entry.id}
-                    selected={commitSelection.selected}
-                    busy={busy}
-                    onUse={setDraft}
-                    beginUpdate={beginDraftUpdate}
-                  />
-                }
-                label="Message"
-                value={draft}
-                rows={8}
-                placeholder={"Describe the change\n\nOptional explanation…"}
-                onChange={setDraft}
-              />
-              <label>
-                Hooks
-                <select
-                  value={policy}
-                  onChange={(e) => setPolicy(e.target.value as typeof policy)}
+              {tab.path && (
+                <div
+                  className="diff-view-controls"
+                  role="group"
+                  aria-label="File inspection view"
                 >
-                  <option value="execute">Execute supported hooks</option>
-                  <option value="bypass_all">Skip hooks</option>
-                </select>
-              </label>
-              <label>
-                Signing
-                <select
-                  value={signing}
-                  onChange={(e) => setSigning(e.target.value as typeof signing)}
-                >
-                  <option value="configured">Use configured signing</option>
-                  <option value="unsigned">Explicitly unsigned</option>
-                </select>
-              </label>
-            </div>
-            <div className="commit-actions">
-              <button
-                className="primary"
-                disabled={
-                  writeBlocked || !commitSelection.count || !draft.trim()
-                }
-                onClick={() =>
-                  void act(async () => {
-                    await propose(
-                      {
-                        kind: "commit",
-                        selected: commitSelection.selected,
-                        message: draft,
-                        hooks: policy,
-                        signing,
-                      },
-                      commitSelection.count,
-                    );
-                  })
-                }
-              >
-                Commit · {commitSelection.count}{" "}
-                {commitSelection.count === 1 ? "file" : "files"}
-              </button>
-            </div>
-          </aside>
-        </div>
-      ) : (
-        <div className="history-grid">
-          <HistoryGraph
-            key={`${workspace}/${entry.id}/${tab.filter}/${historyRefresh}`}
-            bridge={bridge}
-            act={act}
-            workspace={workspace}
-            worktree={entry.id}
-            selected={tab.commit}
-            reference={tab.filter}
-            onReference={(filter) =>
-              setNav(updateTab(nav, entry.id, { filter }))
-            }
-            onSelect={(commit) =>
-              setNav(updateTab(nav, entry.id, { commit, parent: null }))
-            }
-          />
-          <div className="history-inspector">
-            <pre>
-              {preview ||
-                "Select a commit for its exact message, parents and changes."}
-            </pre>
-            {patch && (
-              <>
-                <div className="section-title">
-                  <h2>Files in selected parent comparison</h2>
-                </div>
-                {patch.files.map((f, i) => (
                   <button
-                    key={i}
+                    aria-pressed={!viewingContents}
+                    aria-disabled={inspectionLoading}
+                    onClick={() => {
+                      if (viewingContents && !inspectionLoading) {
+                        setViewingContents(false);
+                        setInspectionRevision((current) => current + 1);
+                      }
+                    }}
+                  >
+                    View changes
+                  </button>
+                  <button
+                    aria-pressed={viewingContents}
+                    aria-disabled={inspectionLoading}
+                    onClick={() => {
+                      if (!viewingContents && !inspectionLoading)
+                        void showFileContents();
+                    }}
+                  >
+                    View file contents
+                  </button>
+                </div>
+              )}
+              <div
+                className="patch"
+                aria-busy={!!tab.path && inspectionLoading}
+                tabIndex={0}
+                aria-label="File changes and contents"
+                ref={area}
+                onScroll={(e) => {
+                  if (Math.abs(e.currentTarget.scrollTop - tab.scroll) > 100)
+                    setNav(
+                      updateTab(nav, entry.id, {
+                        scroll: e.currentTarget.scrollTop,
+                      }),
+                    );
+                }}
+              >
+                {!tab.path ? (
+                  <div className="empty muted" role="status">
+                    No file selected
+                  </div>
+                ) : inspectionLoading ? (
+                  <WorkingStatus label="Loading file changes…" />
+                ) : inspectionError ? (
+                  <div role="alert">
+                    <p>File could not be inspected.</p>
+                    <p>{inspectionError}</p>
+                    <button
+                      onClick={() => {
+                        if (viewingContents) void showFileContents();
+                        else setInspectionRevision((revision) => revision + 1);
+                      }}
+                    >
+                      Retry file inspection
+                    </button>
+                  </div>
+                ) : patch ? (
+                  <>
+                    <UnifiedDiff patch={bytes(patch.patch)} />
+                    {!patch.complete && (
+                      <p role="status">
+                        This diff is incomplete. Refresh the repository to try
+                        again.
+                      </p>
+                    )}
+                  </>
+                ) : preview ? (
+                  <>
+                    <pre>{preview}</pre>
+                    {!previewComplete && (
+                      <p role="status">Showing a partial file preview.</p>
+                    )}
+                  </>
+                ) : (
+                  <div className="empty">
+                    <p>No text changes to display.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+            <RepositoryPaneDivider
+              label="Commit panel width"
+              value={composerWidth}
+              onChange={setComposerWidth}
+              fromRight
+            />
+            <aside className="composer">
+              <div className="section-title">
+                <h2>Commit changes</h2>
+              </div>
+              <div className="composer-content">
+                <CommitMessageEditor
+                  actions={
+                    <AiCommitFill
+                      buttonLabel="AI Assist"
+                      key={JSON.stringify([
+                        workspace,
+                        entry.id,
+                        commitSelection.selected,
+                      ])}
+                      bridge={bridge}
+                      workspace={workspace}
+                      worktree={entry.id}
+                      selected={commitSelection.selected}
+                      busy={busy}
+                      onUse={setDraft}
+                      beginUpdate={beginDraftUpdate}
+                    />
+                  }
+                  label="Commit message"
+                  hideRepeatedLabel
+                  clearable
+                  value={draft}
+                  rows={8}
+                  placeholder={"Describe the change\n\nOptional explanation…"}
+                  onChange={setDraft}
+                />
+                <details
+                  className={`commit-options ${policy !== "execute" || signing !== "configured" ? "commit-options-overridden" : ""}`}
+                >
+                  <summary>
+                    Commit options ·{" "}
+                    {policy === "execute" ? "Hooks enabled" : "Hooks skipped"} ·{" "}
+                    {signing === "configured"
+                      ? "Configured signing"
+                      : "Unsigned commit"}
+                  </summary>
+                  <label>
+                    Hooks
+                    <select
+                      value={policy}
+                      onChange={(e) =>
+                        setPolicy(e.target.value as typeof policy)
+                      }
+                    >
+                      <option value="execute">Execute supported hooks</option>
+                      <option value="bypass_all">Skip hooks</option>
+                    </select>
+                  </label>
+                  <label>
+                    Signing
+                    <select
+                      value={signing}
+                      onChange={(e) =>
+                        setSigning(e.target.value as typeof signing)
+                      }
+                    >
+                      <option value="configured">Use configured signing</option>
+                      <option value="unsigned">Explicitly unsigned</option>
+                    </select>
+                  </label>
+                </details>
+                <div className="commit-actions">
+                  <h3>Included content</h3>
+                  <p className="commit-inclusion" role="status">
+                    {commitSelection.count
+                      ? `${commitSelection.count} ${commitSelection.count === 1 ? "file" : "files"} included · ${stagedIncluded} staged paths · ${workingIncluded} working-file paths`
+                      : "No changes included."}
+                  </p>
+                  {overlapping.length > 0 && (
+                    <p className="changes-conflict" role="status">
+                      Working-file versions override staged versions for{" "}
+                      {overlapping
+                        .map((row) => pathText(row.change.path))
+                        .join(", ")}
+                      . Review includes the working-file content.
+                    </p>
+                  )}
+                  {workingIncluded > 0 && (
+                    <p className="commit-inclusion">
+                      Included working-file versions contain unstaged edits.
+                      Staging is optional for this commit workflow.
+                    </p>
+                  )}
+                  {commitBlockedReason && (
+                    <p
+                      id={`${panelId}-commit-help`}
+                      className="commit-inclusion"
+                    >
+                      {commitBlockedReason}
+                    </p>
+                  )}
+                  <p className="commit-inclusion">
+                    Review before creating a local commit. This does not push.
+                  </p>
+                  <button
+                    aria-describedby={
+                      commitBlockedReason ? `${panelId}-commit-help` : undefined
+                    }
+                    className={`primary ${!writeBlocked && commitSelection.count && draft.trim() ? "action-shine" : ""}`}
+                    disabled={
+                      writeBlocked || !commitSelection.count || !draft.trim()
+                    }
                     onClick={() =>
-                      setNav(updateTab(nav, entry.id, { path: f.path }))
+                      void reviewCommit(
+                        {
+                          kind: "commit",
+                          selected: commitSelection.selected,
+                          message: draft,
+                          hooks: policy,
+                          signing,
+                        },
+                        commitSelection.count,
+                      )
                     }
                   >
-                    {pathText(f.path)} · {f.change}
+                    Review commit… · {commitSelection.count}{" "}
+                    {commitSelection.count === 1 ? "file" : "files"}
                   </button>
-                ))}
-                <pre>{bytes(patch.patch)}</pre>
-              </>
-            )}
-            {commitDetail?.parents.map((p, i) => (
-              <button
-                key={p.hex}
-                onClick={() =>
-                  setNav(updateTab(nav, entry.id, { parent: p.hex }))
-                }
-              >
-                Compare parent {i + 1} · {p.hex.slice(0, 8)}
-              </button>
-            ))}
+                </div>
+              </div>
+            </aside>
           </div>
-        </div>
-      )}
+        ) : (
+          <div
+            className="history-grid"
+            style={{
+              gridTemplateColumns: `${historyWidth}% 8px minmax(0, 1fr)`,
+            }}
+          >
+            <HistoryGraph
+              key={`${workspace}/${entry.id}/${tab.filter}/${historyRefresh}`}
+              bridge={bridge}
+              act={act}
+              workspace={workspace}
+              worktree={entry.id}
+              selected={tab.commit}
+              head={entry.status?.head_oid?.hex}
+              reference={tab.filter}
+              onRefresh={() => setHistoryRefresh(historyRefresh + 1)}
+              onReference={(filter) =>
+                setNav(
+                  updateTab(nav, entry.id, {
+                    filter,
+                    commit: null,
+                    parent: null,
+                  }),
+                )
+              }
+              onSelect={(commit) =>
+                setNav(updateTab(nav, entry.id, { commit, parent: null }))
+              }
+            />
+            <RepositoryPaneDivider
+              label="History list width"
+              value={historyWidth}
+              onChange={setHistoryWidth}
+            />
+            <HistoryInspector
+              key={`${workspace}/${entry.id}/${tab.commit}/${historyRefresh}`}
+              bridge={bridge}
+              act={act}
+              workspace={workspace}
+              worktree={entry.id}
+              oid={tab.commit}
+              parent={tab.parent}
+              onParent={(parent) =>
+                setNav(updateTab(nav, entry.id, { parent }))
+              }
+            />
+          </div>
+        )}
+      </div>
     </section>
   );
 }

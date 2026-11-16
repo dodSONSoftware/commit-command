@@ -22,7 +22,15 @@ pub(super) async fn repository_path_action<R: tauri::Runtime>(
     target: FolderTarget,
     action: RepositoryPathAction,
 ) -> Result<(), String> {
-    check(&window, "main")?;
+    check_settings_or_main(&window)?;
+    if window.label() == "settings"
+        && (target.worktree.is_some() || !matches!(action, RepositoryPathAction::Open))
+    {
+        return Err(
+            "Unauthorized Settings folder action: only saved workspace folders may be opened"
+                .into(),
+        );
+    }
     let (reply, receive) = mpsc::channel();
     queue(
         &state,

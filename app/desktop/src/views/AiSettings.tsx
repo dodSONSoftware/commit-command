@@ -1,6 +1,13 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import type { Bridge } from "../services/bridge";
 import { WorkspaceSettings } from "./WorkspaceSettings";
+import { SettingsSaveStatus, type SaveState } from "./SettingsSaveStatus";
 import { SingleAiSetup } from "./SingleAiSetup";
 
 const sections = {
@@ -12,6 +19,7 @@ const sectionIds = ["appearance", "ai", "workspaces"] as const;
 
 export function AiSettings({
   bridge,
+  workspace,
   disabled,
   uiScale = 100,
   onUiScaleChange,
@@ -20,8 +28,12 @@ export function AiSettings({
   standalone = false,
   onRequestClose,
   onWorkspacesChanged,
+  initialSection,
+  onSectionChange,
   onFlushReady,
 }: {
+  initialSection?: "appearance" | "ai" | "workspaces";
+  onSectionChange?: (section: "appearance" | "ai" | "workspaces") => void;
   bridge: Bridge;
   workspace: string | null;
   worktree?: string;
@@ -29,7 +41,7 @@ export function AiSettings({
   uiScale?: number;
   onUiScaleChange?: (percent: number) => Promise<void>;
   theme?: string;
-  onThemeChange?: (theme: string) => void;
+  onThemeChange?: (theme: string) => void | Promise<void>;
   standalone?: boolean;
   onWorkspacesChanged?: () => Promise<void>;
   onRequestClose?: () => void;
@@ -41,8 +53,13 @@ export function AiSettings({
   const flushAi = useRef<() => Promise<boolean>>(async () => true);
   async function closeSettings() {
     await workspaceChange.current;
+    await appearanceWork.current;
+    if (appearanceFailed.current) {
+      selectPane("appearance");
+      return;
+    }
     if (!(await flushAi.current())) {
-      setTab("ai");
+      selectPane("ai");
       return;
     }
     if (onRequestClose) onRequestClose();
@@ -52,40 +69,121 @@ export function AiSettings({
   const trigger = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [scaleDraft, setScaleDraft] = useState<number | null>(null);
-  const scaleRequest = useRef<number | null>(null);
-  const scaleRunning = useRef(false);
+  const [scaleText, setScaleText] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>("saved");
+  const [canRetryAppearance, setCanRetryAppearance] = useState(false);
+  const [scaleError, setScaleError] = useState("");
+  const appearanceWork = useRef<Promise<void>>(Promise.resolve());
+  const appearanceFailed = useRef(false);
+  const failedAppearance = useRef(
+    new Map<
+      "scale" | "theme",
+      { change: () => Promise<void>; error: string }
+    >(),
+  );
+  const invalidScale = useRef(false);
+  const appearanceVersion = useRef(0);
   const displayedScale = scaleDraft ?? uiScale;
-  async function changeScale(percent: number) {
-    if (!onUiScaleChange) return;
-    setScaleDraft(percent);
-    scaleRequest.current = percent;
-    if (scaleRunning.current) return;
-    scaleRunning.current = true;
-    setError("");
-    try {
-      // Keep native zoom/save calls ordered; rapid dragging keeps only the latest target.
-      while (scaleRequest.current !== null) {
-        const next = scaleRequest.current;
-        scaleRequest.current = null;
-        try {
-          await onUiScaleChange(next);
-        } catch (error) {
-          setError(
-            error instanceof Error ? error.message : "Could not save UI scale",
-          );
-          if (scaleRequest.current === null) setScaleDraft(null);
-        }
-      }
-    } finally {
-      scaleRunning.current = false;
+  function saveAppearance(
+    change: () => Promise<void>,
+    field: "scale" | "theme" = "scale",
+  ) {
+    const version = ++appearanceVersion.current;
+    setSaveState("saving");
+    if (field === "scale") {
+      invalidScale.current = false;
+      setScaleError("");
     }
+    const updateStatus = () => {
+      if (version !== appearanceVersion.current) return;
+      const errors = [...failedAppearance.current.values()].map(
+        (item) => item.error,
+      );
+      setCanRetryAppearance(errors.length > 0);
+      appearanceFailed.current = errors.length > 0 || invalidScale.current;
+      setError(errors.join("\n"));
+      setSaveState(appearanceFailed.current ? "error" : "saved");
+    };
+    appearanceWork.current = appearanceWork.current
+      .then(change)
+      .then(() => {
+        failedAppearance.current.delete(field);
+        updateStatus();
+      })
+      .catch((failure) => {
+        failedAppearance.current.set(field, {
+          change,
+          error: failure instanceof Error ? failure.message : String(failure),
+        });
+        updateStatus();
+      });
   }
-  const [tab, setTab] = useState<keyof typeof sections>("appearance");
+  function changeScale(percent: number) {
+    if (!onUiScaleChange) return;
+    if (
+      !Number.isFinite(percent) ||
+      percent < 75 ||
+      percent > 200 ||
+      percent % 5 !== 0
+    ) {
+      setScaleError("Enter a scale from 75% to 200%, in steps of 5%.");
+      setSaveState("error");
+      appearanceFailed.current = true;
+      invalidScale.current = true;
+      setCanRetryAppearance(failedAppearance.current.size > 0);
+      return;
+    }
+    setScaleDraft(percent);
+    setScaleText(null);
+    saveAppearance(async () => {
+      try {
+        await onUiScaleChange(percent);
+      } catch (error) {
+        setScaleError(error instanceof Error ? error.message : String(error));
+        throw error;
+      }
+    });
+  }
+  const [tab, setTab] = useState<keyof typeof sections>(() => {
+    if (initialSection) return initialSection;
+    try {
+      const saved = localStorage.getItem("commit-command.settings-pane");
+      return sectionIds.find((id) => id === saved) ?? "appearance";
+    } catch {
+      return "appearance";
+    }
+  });
+  const [aiVisited, setAiVisited] = useState(tab === "ai");
+  const selectPane = useCallback((next: keyof typeof sections) => {
+    if (next === "ai") setAiVisited(true);
+    setTab(next);
+  }, []);
+  useEffect(() => {
+    onFlushReady?.(async () => {
+      await workspaceChange.current;
+      await appearanceWork.current;
+      if (appearanceFailed.current) {
+        selectPane("appearance");
+        return false;
+      }
+      const saved = await flushAi.current();
+      if (!saved) selectPane("ai");
+      return saved;
+    });
+  }, [onFlushReady, selectPane]);
   const [open, setOpen] = useState(standalone);
   const [error, setError] = useState("");
   const [aiError, setAiError] = useState("");
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
-  const pending = false;
+  const pending = saveState === "saving";
+  useEffect(() => {
+    onSectionChange?.(tab);
+    try {
+      localStorage.setItem("commit-command.settings-pane", tab);
+    } catch {
+      /* Pane memory is optional presentation state. */
+    }
+  }, [tab, onSectionChange]);
   function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (
       ![
@@ -108,7 +206,7 @@ export function AiSettings({
               (["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : -1) +
               sectionIds.length) %
             sectionIds.length;
-    setTab(sectionIds[next]);
+    selectPane(sectionIds[next]);
     tabs.current[next]?.focus();
   }
   return (
@@ -171,7 +269,7 @@ export function AiSettings({
                   tabs.current[i] = el;
                 }}
                 onKeyDown={(e) => navigate(e, i)}
-                onClick={() => setTab(id)}
+                onClick={() => selectPane(id)}
               >
                 {sections[id]}
               </button>
@@ -185,13 +283,34 @@ export function AiSettings({
               hidden={tab !== "appearance"}
             >
               <section aria-label="Appearance settings">
-                <h3>Appearance</h3>
+                <p className="settings-description">
+                  Choose how Commit Command looks on this computer.
+                </p>
+                <SettingsSaveStatus
+                  state={saveState}
+                  onRetry={
+                    canRetryAppearance
+                      ? () => {
+                          for (const [
+                            field,
+                            failure,
+                          ] of failedAppearance.current)
+                            saveAppearance(failure.change, field);
+                        }
+                      : undefined
+                  }
+                />
                 <label>
                   Color theme
                   <select
                     aria-label="Settings color theme"
                     value={theme}
-                    onChange={(event) => onThemeChange?.(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      saveAppearance(async () => {
+                        await onThemeChange?.(next);
+                      }, "theme");
+                    }}
                     disabled={!onThemeChange}
                   >
                     <option value="system">System</option>
@@ -210,22 +329,52 @@ export function AiSettings({
                       step={5}
                       value={displayedScale}
                       aria-valuetext={`${displayedScale}%`}
-                      disabled={pending || !onUiScaleChange}
+                      disabled={!onUiScaleChange}
                       onChange={(event) =>
                         void changeScale(Number(event.target.value))
                       }
                     />
-                    <output aria-live="off">{displayedScale}%</output>
+                    <span className="scale-percentage">
+                      <input
+                        type="number"
+                        aria-label="UI scale percentage"
+                        aria-describedby="scale-help scale-error"
+                        aria-invalid={!!scaleError}
+                        min={75}
+                        max={200}
+                        step={5}
+                        value={scaleText ?? displayedScale}
+                        disabled={!onUiScaleChange}
+                        onChange={(event) => setScaleText(event.target.value)}
+                        onBlur={() => {
+                          if (scaleText !== null)
+                            changeScale(Number(scaleText));
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.currentTarget.blur();
+                        }}
+                      />
+                      %
+                    </span>
                   </span>
                 </label>
-                <p>
-                  Scale application content, including settings. Saved for this
-                  app on this computer.
+                <p id="scale-help">
+                  75%–200%, in steps of 5%. Scale application content, including
+                  settings. Saved for this app on this computer.
                 </p>
+                {scaleError && (
+                  <p id="scale-error" className="error">
+                    {scaleError}
+                  </p>
+                )}
                 <button
                   type="button"
                   disabled={
-                    pending || !onUiScaleChange || displayedScale === 100
+                    pending ||
+                    !onUiScaleChange ||
+                    (displayedScale === 100 &&
+                      scaleText === null &&
+                      !scaleError)
                   }
                   onClick={() => void changeScale(100)}
                 >
@@ -250,6 +399,7 @@ export function AiSettings({
                     });
                   }}
                   bridge={bridge}
+                  currentWorkspace={workspace}
                   onChanged={onWorkspacesChanged}
                 />
               )}
@@ -260,19 +410,12 @@ export function AiSettings({
               aria-labelledby="settings-tab-ai"
               hidden={tab !== "ai"}
             >
-              {open && (
+              {open && aiVisited && (
                 <SingleAiSetup
                   bridge={bridge}
                   onError={setAiError}
                   onFlushReady={(flush) => {
-                    const complete = async () => {
-                      await workspaceChange.current;
-                      const saved = await flush();
-                      if (!saved) setTab("ai");
-                      return saved;
-                    };
-                    flushAi.current = complete;
-                    onFlushReady?.(complete);
+                    flushAi.current = flush;
                   }}
                 />
               )}

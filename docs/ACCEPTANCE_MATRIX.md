@@ -1,5 +1,18 @@
 # GitFleet — Acceptance Matrix and Evidence Ledger
 
+## November 16 UI acceptance checkpoint
+
+The [current UI guide](DESKTOP_UI_GUIDE.md) and [reconciliation report](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) cover the November 15–16 additions. These update implementation evidence for UI/Git/bulk/activity criteria without marking the original full native gates accepted.
+
+| Criterion | Evidence and remaining boundary |
+| --- | --- |
+| Inline repository cards, immediate selection, search/clear and 20-item limit | `BulkCommit.test.tsx`; included in latest 105-case focused UI pass. Final native walkthrough remains unrecorded. |
+| Filename clipboard action and error feedback | `CopyFileName.test.tsx`; included in latest focused pass. Actual system clipboard interaction for the installed final bundle remains manual. |
+| Changes inclusion, collapsible groups, notification dismissal and preview | `App.test.tsx`, `UnifiedDiff.test.tsx`, `RepositoryPaneDivider.test.tsx`; targeted tests and earlier native observations, not exhaustive accessibility acceptance. |
+| Ignore, Unignore and concurrent-safe root editor | `IgnoredFiles.test.tsx`, Core `m3_application.rs`; disposable real-Git evidence and earlier installed editor/list inspection. Stop-tracking-specific tests were removed with that feature. |
+| Refresh blur, pending-only filter action, visible generation details and semantic feedback | Overview/Activity/OperationHistory/AiCommitFill component regressions; shared CSS reduced-motion handling. Full VoiceOver/contrast/scale acceptance remains open. |
+| Settings, Remotes and authentication navigation | Component/native gate checks plus targeted installed observations described in their implementation plans. No new transport or release acceptance is inferred. |
+
 **Version:** 1.0 · **Date:** November 1, 2026  
 **Companion:** `GITFLEET_SPECIFICATION.md`
 

@@ -59,18 +59,35 @@ it("automatically inspects scoped local configuration and renders destinations a
     />,
   );
   await screen.findByText("https://example.invalid/<img src=x>");
-  expect(request).toHaveBeenCalledExactlyOnceWith({
+  expect(request).toHaveBeenCalledWith({
     kind: "remotes",
     workspace: "ws",
     worktree: "repo",
   });
   expect(container.querySelector("img")).toBeNull();
   expect(screen.getByText(/does not authorize/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^(Push|Fetch)/ })).toBeNull();
+  expect(
+    request.mock.calls.every(([r]) =>
+      [
+        "remotes",
+        "authentication_settings",
+        "remote_observations",
+        "fetch_captures",
+      ].includes(r.kind),
+    ),
+  ).toBe(true);
+  expect(
+    screen.getByRole("region", { name: "Connection summary" }),
+  ).toHaveTextContent("main");
 });
 
 it("requires an explicit remote and full branch before preparing a native network review", async () => {
   const request = vi.fn<Bridge["request"]>().mockImplementation(async (r) => {
+    if (r.kind === "authentication_settings")
+      return {
+        kind: "authentication_settings",
+        value: { profiles: [], assignments: [], revision: "0" },
+      };
     if (r.kind === "remotes")
       return {
         kind: "remotes",
@@ -99,6 +116,8 @@ it("requires an explicit remote and full branch before preparing a native networ
       };
     if (r.kind === "remote_observations")
       return { kind: "remote_observations", value: { items: [], next: null } };
+    if (r.kind === "fetch_captures")
+      return { kind: "fetch_captures", value: { items: [], next: null } };
     if (r.kind === "execute_reviewed_operation")
       return { kind: "executed", value: { result: {} } };
     return {
@@ -132,17 +151,15 @@ it("requires an explicit remote and full branch before preparing a native networ
       act={async (action) => action()}
     />,
   );
-  expect(
-    screen.queryByRole("button", { name: "Review remote observation" }),
-  ).toBeNull();
-  fireEvent.click(await screen.findByText("Check a remote branch"));
+  await screen.findByRole("region", { name: "Connection summary" });
   const prepare = screen.getByRole("button", {
-    name: "Review remote observation",
+    name: "Review remote check",
   });
-  fireEvent.change(screen.getByLabelText("Remote to observe"), {
+  fireEvent.change(screen.getByLabelText("Remote", { selector: "select" }), {
     target: { value: "origin" },
   });
   expect(prepare).toBeDisabled();
+  fireEvent.click(screen.getByText("Advanced branch reference"));
   fireEvent.change(screen.getByLabelText("Full remote branch reference"), {
     target: { value: "refs/heads/release" },
   });
@@ -168,6 +185,8 @@ it("requires an explicit remote and full branch before preparing a native networ
     request.mock.calls.every(([r]) =>
       [
         "remotes",
+        "authentication_settings",
+        "fetch_captures",
         "review_remote_observation",
         "remote_observations",
         "execute_reviewed_operation",
@@ -196,6 +215,11 @@ it("prepares a branch download only from a completed observation with an OID and
   };
   const oid = { format: "sha1" as const, hex: "a".repeat(40) };
   const request = vi.fn<Bridge["request"]>().mockImplementation(async (r) => {
+    if (r.kind === "authentication_settings")
+      return {
+        kind: "authentication_settings",
+        value: { profiles: [], assignments: [], revision: "0" },
+      };
     if (r.kind === "remotes")
       return {
         kind: "remotes",
@@ -323,9 +347,7 @@ it("prepares a branch download only from a completed observation with an OID and
     act: async (action: () => Promise<void>) => action(),
   };
   const { rerender } = render(<RemoteInspector {...props} enabled />);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Refresh observation results" }),
-  );
+  fireEvent.click(screen.getByText("Previous branch checks and downloads"));
   const button = await screen.findByRole("button", {
     name: "Review branch download",
   });
@@ -344,7 +366,9 @@ it("prepares a branch download only from a completed observation with an OID and
     observation: "observed",
   });
   expect(
-    screen.getByText(/Downloading alone does not update/),
+    screen.getByText(
+      /Downloading alone does not update the repository or tracking refs/,
+    ),
   ).toBeInTheDocument();
   const upstreamButton = screen.getByRole("button", {
     name: "Review upstream setup",
@@ -395,12 +419,14 @@ it("prepares a branch download only from a completed observation with an OID and
   ).toBeNull();
 
   expect(
-    screen.getByRole("button", { name: "Review branch download" }),
-  ).toBeDisabled();
+    screen.queryByRole("button", { name: "Review branch download" }),
+  ).toBeNull();
   expect(
     request.mock.calls.every(([r]) =>
       [
         "remotes",
+        "authentication_settings",
+        "fetch_captures",
         "remote_observations",
         "review_fetch_capture",
         "execute_reviewed_operation",
@@ -415,6 +441,11 @@ it("prepares a branch download only from a completed observation with an OID and
 
 it("reviews a fetched upstream before executing Pull and shows its result", async () => {
   const request = vi.fn<Bridge["request"]>(async (r) => {
+    if (r.kind === "authentication_settings")
+      return {
+        kind: "authentication_settings",
+        value: { profiles: [], assignments: [], revision: "0" },
+      };
     if (r.kind === "remotes")
       return {
         kind: "remotes",
@@ -433,6 +464,10 @@ it("reviews a fetched upstream before executing Pull and shows its result", asyn
           tls_verification_disabled: false,
         },
       };
+    if (r.kind === "remote_observations")
+      return { kind: "remote_observations", value: { items: [], next: null } };
+    if (r.kind === "fetch_captures")
+      return { kind: "fetch_captures", value: { items: [], next: null } };
     if (r.kind === "review_pull")
       return {
         kind: "review",
@@ -458,9 +493,9 @@ it("reviews a fetched upstream before executing Pull and shows its result", asyn
       act={async (action) => action()}
     />,
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Pull fetched changes" }),
-  );
+  await screen.findByRole("region", { name: "Connection summary" });
+  fireEvent.click(screen.getByRole("button", { name: "Pull…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Pull fetched changes" }));
   expect(
     await screen.findByRole("heading", { name: "Review Pull" }),
   ).toBeInTheDocument();

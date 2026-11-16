@@ -17,7 +17,7 @@ it.each([
       source="working_tree"
     />,
   );
-  expect(screen.getByRole("img", { name: label })).toHaveTextContent(code);
+  expect(screen.getByRole("img", { name: label })).toHaveTextContent(label);
   expect(screen.getByRole("img", { name: label })).toHaveAttribute(
     "title",
     label,
@@ -43,7 +43,7 @@ it.each([
         source="working_tree"
       />,
     );
-    expect(screen.getByTitle(label)).toHaveTextContent(index + worktree);
+    expect(screen.getByTitle(label)).toHaveTextContent(label);
     expect(screen.getByTitle(label)).toHaveClass("bad");
   },
 );

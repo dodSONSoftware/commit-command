@@ -1,5 +1,11 @@
 # M5A explicit local commit batches
 
+## November 16 composer presentation amendment
+
+Bulk Commit now embeds searchable repository cards with immediate selection synchronized to Overview. Search/clear controls and the 20-item limit operate on shared selection; no chooser modal or temporary Done/Cancel state remains. Readiness, message-source precedence, retained individual drafts, per-message Clear, included files and structured exact review remain separate concerns. Core produces actual progress; previous batches starts collapsed, cancelled batches have phase badges, and retry still requires fresh review. The [UI guide](../DESKTOP_UI_GUIDE.md#bulk-commit) and [reconciliation report](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) record final behavior and evidence.
+
+Current ordinary native defaults include `desktop-writes`; the disabled-default statement in the original November 2 checkpoint below is historical. This UI work does not make a batch atomic, relax trust or source checks, authorize a push, or close all native/accessibility acceptance.
+
 Implemented November 2, 2026 under `application-services`. Ordinary desktop writes remain disabled; `desktop-writes` is still an acceptance-only opt-in. No remote operation is part of a commit batch.
 
 ## Preparation and authority

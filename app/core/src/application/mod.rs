@@ -7,11 +7,14 @@ pub use audit::{
 };
 mod bulk;
 mod bulk_state;
-pub use bulk_state::{BatchConfiguration, BulkComposerState};
+pub use bulk_state::{BatchConfiguration, BatchMessageSource, BulkComposerState};
 mod exploration;
+mod ignore;
 pub use bulk::{
-    BatchItem, BatchMode, BatchPage, BatchPhase, BatchRecord, BatchSelection, BatchView,
+    BatchItem, BatchMode, BatchPage, BatchPhase, BatchProgress, BatchProgressListener, BatchRecord,
+    BatchReview, BatchReviewItem, BatchSelection, BatchView,
 };
+pub use ignore::{GitignoreDocument, IgnoredFiles};
 mod monitor;
 mod portability;
 pub use portability::AiExport;
@@ -30,8 +33,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub use state::{
-    ActivityMode, ActivityViewState, AppPreferences, DesktopState, OverviewDensity, OverviewFilter,
-    OverviewSort, PreferenceChange, RepositoryTab, TextareaField, WindowPlacement,
+    ActivityMode, ActivityPeriod, ActivityViewState, AppPreferences, DesktopState, OverviewDensity,
+    OverviewFilter, OverviewSort, PreferenceChange, RepositoryTab, TextareaField, WindowPlacement,
+    WorkspaceDestination,
 };
 use std::{
     path::{Path, PathBuf},
@@ -314,9 +318,16 @@ pub enum Request {
         offset: usize,
     },
     Workspaces {},
+    WorkspaceFolderMatches {
+        picker: String,
+    },
     Create {
         name: String,
         picker: String,
+    },
+    CreateSeparateWorkspace {
+        workspace: String,
+        name: String,
     },
     Update {
         workspace: String,
@@ -328,6 +339,9 @@ pub enum Request {
         workspace: String,
     },
     Activate {
+        workspace: String,
+    },
+    CloseWorkspace {
         workspace: String,
     },
     Inventory {
@@ -342,6 +356,32 @@ pub enum Request {
     Refresh {
         workspace: String,
         worktree: String,
+    },
+    IgnoreUntracked {
+        workspace: String,
+        worktree: String,
+        path: NativePath,
+    },
+    IgnoredFiles {
+        workspace: String,
+        worktree: String,
+        cursor: Option<usize>,
+        filter: String,
+    },
+    UnignorePath {
+        workspace: String,
+        worktree: String,
+        path: NativePath,
+    },
+    ReadGitignore {
+        workspace: String,
+        worktree: String,
+    },
+    SaveGitignore {
+        workspace: String,
+        worktree: String,
+        content: String,
+        fingerprint: String,
     },
     History {
         workspace: String,
@@ -478,8 +518,11 @@ pub enum Data {
     PushBatches(crate::remote::push_batch::PushBatchPage),
     FetchImports(crate::remote::fetch::FetchImportPage),
     Workspaces(WorkspaceList),
+    WorkspaceFolderMatches(Vec<crate::workspace::Workspace>),
     Inventory(InventoryView),
     Refreshed(Box<StoredWorktree>),
+    IgnoredFiles(IgnoredFiles),
+    GitignoreDocument(GitignoreDocument),
     History(history::HistoryPage),
     Commit(history::Commit),
     Diff(diff::Diff),
@@ -531,6 +574,7 @@ pub struct Application {
     ai_secret_store: Option<std::sync::Arc<dyn crate::ai::credentials::SecretStore>>,
     pickers: std::collections::BTreeMap<String, (PathBuf, Instant)>,
     ai_imports: portability::Imports,
+    batch_progress: Option<BatchProgressListener>,
 }
 impl Application {
     pub fn open(directory: &Path, options: Options) -> Result<Self> {
@@ -541,6 +585,18 @@ impl Application {
         options: Options,
         timing: MonitoringOptions,
     ) -> Result<Self> {
+        Self::initialize(directory, options, timing, true)
+    }
+    /// The desktop shows restoration progress before requesting its initial scan.
+    pub fn open_for_desktop(directory: &Path, options: Options) -> Result<Self> {
+        Self::initialize(directory, options, MonitoringOptions::default(), false)
+    }
+    fn initialize(
+        directory: &Path,
+        options: Options,
+        timing: MonitoringOptions,
+        scan_on_open: bool,
+    ) -> Result<Self> {
         let mut writes = ControlledWrites::open(directory, options)?;
         // The user's operation is the authorization. Keep per-operation checks
         // for identity, configuration, hooks, locks and concurrent changes.
@@ -548,6 +604,7 @@ impl Application {
         state::migrate(&mut writes)?;
         let mut app = Self {
             writes,
+            batch_progress: None,
             epoch: 1,
             read_options: inspection::ReadOptions::default(),
             monitor: Monitor::with_options(timing)?,
@@ -560,8 +617,10 @@ impl Application {
         };
         // Startup reports the workspace as it exists now, rather than presenting
         // the previous process's scan result as current.
-        if let Some(id) = app.writes.workspace.active()? {
-            app.scan_for_display(&id, false)?;
+        if scan_on_open {
+            if let Some(id) = app.writes.workspace.active()? {
+                app.scan_for_display(&id, false)?;
+            }
         }
         app.restart_monitor()?;
         Ok(app)
@@ -877,6 +936,7 @@ impl Application {
         }
         match &request {
             Request::Create { name, .. }
+            | Request::CreateSeparateWorkspace { name, .. }
             | Request::Update {
                 name: Some(name), ..
             } if name.trim().is_empty()
@@ -1313,6 +1373,21 @@ impl Application {
                 push_batch_recovery: self.writes.push_batch_notices()?,
                 version_action_recovery: self.writes.version_notices()?,
             }),
+            Request::WorkspaceFolderMatches { picker } => {
+                let (path, at) = self.pickers.get(&picker).ok_or_else(stale)?;
+                if at.elapsed() > Duration::from_secs(300) {
+                    return Err(stale());
+                }
+                let matches = self
+                    .writes
+                    .workspace
+                    .list()
+                    .iter()
+                    .filter(|workspace| workspace.root.to_path().is_ok_and(|root| root == *path))
+                    .cloned()
+                    .collect();
+                Data::WorkspaceFolderMatches(matches)
+            }
             Request::Create { name, picker } => {
                 let path = self.directory(&picker)?;
                 let w = self.writes.workspace.create(&name, &path)?;
@@ -1320,6 +1395,20 @@ impl Application {
                 self.invalidate()?;
                 self.scan_for_display(&w.id, false)?;
                 self.restart_monitor()?;
+                Data::Done
+            }
+            Request::CreateSeparateWorkspace { workspace, name } => {
+                let definition = self
+                    .writes
+                    .workspace
+                    .list()
+                    .iter()
+                    .find(|saved| saved.id.0 == workspace)
+                    .ok_or_else(|| invalid("Unknown workspace"))?
+                    .clone();
+                self.writes
+                    .workspace
+                    .create(&name, &definition.root.to_path()?)?;
                 Data::Done
             }
             Request::Update {
@@ -1348,6 +1437,13 @@ impl Application {
                 self.writes
                     .workspace
                     .activate(&WorkspaceId(workspace.clone()))?;
+                self.invalidate()?;
+                self.restart_monitor()?;
+                Data::Done
+            }
+            Request::CloseWorkspace { workspace } => {
+                self.active(&workspace)?;
+                self.writes.workspace.deactivate()?;
                 self.invalidate()?;
                 self.restart_monitor()?;
                 Data::Done
@@ -1391,6 +1487,53 @@ impl Application {
                     &id,
                     &WorktreeId(worktree),
                     &self.read_options,
+                )?))
+            }
+            Request::IgnoreUntracked {
+                workspace,
+                worktree,
+                path,
+            } => {
+                self.abandon_review()?;
+                Data::Refreshed(Box::new(
+                    self.ignore_untracked(&workspace, &worktree, &path)?,
+                ))
+            }
+            Request::IgnoredFiles {
+                workspace,
+                worktree,
+                cursor,
+                filter,
+            } => Data::IgnoredFiles(self.ignored_files(
+                &workspace,
+                &worktree,
+                cursor.unwrap_or(0),
+                &filter,
+            )?),
+            Request::UnignorePath {
+                workspace,
+                worktree,
+                path,
+            } => {
+                self.abandon_review()?;
+                Data::Refreshed(Box::new(self.unignore_path(&workspace, &worktree, &path)?))
+            }
+            Request::ReadGitignore {
+                workspace,
+                worktree,
+            } => Data::GitignoreDocument(self.gitignore_document(&workspace, &worktree)?),
+            Request::SaveGitignore {
+                workspace,
+                worktree,
+                content,
+                fingerprint,
+            } => {
+                self.abandon_review()?;
+                Data::Refreshed(Box::new(self.save_gitignore(
+                    &workspace,
+                    &worktree,
+                    &content,
+                    &fingerprint,
                 )?))
             }
             Request::AuthenticationChoices {} => {

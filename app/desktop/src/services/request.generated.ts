@@ -331,9 +331,18 @@ export type Request =
       kind: "workspaces";
     }
   | {
+      kind: "workspace_folder_matches";
+      picker: string;
+    }
+  | {
       kind: "create";
       name: string;
       picker: string;
+    }
+  | {
+      kind: "create_separate_workspace";
+      name: string;
+      workspace: string;
     }
   | {
       exclusions?: DiscoveryOptions | null;
@@ -351,6 +360,10 @@ export type Request =
       workspace: string;
     }
   | {
+      kind: "close_workspace";
+      workspace: string;
+    }
+  | {
       kind: "inventory";
       workspace: string;
     }
@@ -364,6 +377,37 @@ export type Request =
     }
   | {
       kind: "refresh";
+      workspace: string;
+      worktree: string;
+    }
+  | {
+      kind: "ignore_untracked";
+      path: NativePath;
+      workspace: string;
+      worktree: string;
+    }
+  | {
+      cursor?: number | null;
+      filter: string;
+      kind: "ignored_files";
+      workspace: string;
+      worktree: string;
+    }
+  | {
+      kind: "unignore_path";
+      path: NativePath;
+      workspace: string;
+      worktree: string;
+    }
+  | {
+      kind: "read_gitignore";
+      workspace: string;
+      worktree: string;
+    }
+  | {
+      content: string;
+      fingerprint: string;
+      kind: "save_gitignore";
       workspace: string;
       worktree: string;
     }
@@ -683,6 +727,7 @@ export type Phase =
 export type HookPolicy = "execute" | "bypass_all";
 export type BatchMode = "review_all" | "index_only";
 export type SigningPreference = "configured" | "unsigned";
+export type BatchMessageSource = "shared" | "repository";
 export type DiffMode =
   | {
       kind: "staged";
@@ -906,6 +951,7 @@ export interface BulkComposerState {
 export interface BatchConfiguration {
   excluded: NativePath[];
   hooks: HookPolicy;
+  message_source?: BatchMessageSource | null;
   mode: BatchMode;
   signing: SigningPreference;
 }
@@ -952,12 +998,20 @@ export interface DesktopState {
     | "issues";
   collapsed?: string[];
   density?: "comfortable" | "compact";
+  destination?: "repositories" | "activity" | "operations" | "bulk_commit";
   drafts: {
     [k: string]: string;
   };
   filter: string;
   inspector_width: number;
   layout: string;
+  overview_calendar_collapsed?: boolean;
+  overview_details?: boolean;
+  overview_hide_zero_days?: boolean;
+  /**
+   * Shared view; per-tab views are compatibility mirrors of this selection.
+   */
+  repository_view?: string | null;
   selected: string[];
   sidebar_collapsed?: boolean;
   sidebar_width: number;
@@ -969,7 +1023,9 @@ export interface DesktopState {
 export interface ActivityViewState {
   author: string;
   mode: ActivityMode;
+  period?: "week" | "today" | "month" | "year" | "custom";
   reference: string;
+  selected_day?: string | null;
   since?: number | null;
   until?: number | null;
   worktree?: string | null;
@@ -982,6 +1038,9 @@ export interface RepositoryTab {
   pinned?: boolean;
   scroll: number;
   source: ContentSource;
+  /**
+   * Compatibility mirror; DesktopState.repository_view is authoritative.
+   */
   view: string;
   worktree: string;
 }

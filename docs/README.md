@@ -1,5 +1,14 @@
 # GitFleet — Specification Package v1.0
 
+## November 16 desktop workflow update
+
+- [Current desktop UI guide](DESKTOP_UI_GUIDE.md) — Overview/Activity, Changes, ignore/editor, Bulk Commit, Remotes, Settings, operation feedback and clipboard controls.
+- [UI reconciliation and validation](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) — final decisions, superseded controls, executed checkpoints and remaining acceptance.
+
+Implementation records for the reviewed surfaces: [overall UI proposal](UI_UX_OVERHAUL_PLAN.md), [Activity](WORKSPACE_ACTIVITY_IMPLEMENTATION_PLAN.md), [Bulk Commit](BULK_COMMIT_IMPLEMENTATION_PLAN.md), [Remotes](REMOTES_IMPLEMENTATION_PLAN.md), [Settings](SETTINGS_IMPLEMENTATION_PLAN.md), [Changes](CHANGES_IMPLEMENTATION_PLAN.md), and [ignored files/editor](IGNORED_FILES_IMPLEMENTATION_PLAN.md). Each records later corrections separately from its original checkpoint evidence.
+
+The original package description and dated evidence below retain their historical meaning. Current ordinary desktop builds enable `desktop-writes` by default; an explicit read-only build remains supported.
+
 **Date:** November 1, 2026 · **Status:** Consolidated product/engineering requirements baseline
 
 GitFleet is a desktop multi-repository Git workspace manager with a replaceable Tauri/React presentation adapter and UI-independent Rust Core. This package consolidates the approved product decisions, technical architecture, security rules, workflows, AI model/profile system, reliability requirements, and a milestone-oriented implementation roadmap.
@@ -51,7 +60,7 @@ These do not prove production readiness or complete hook compatibility.
 Use [EXECUTION_STATUS.md](EXECUTION_STATUS.md) as the single current record of
 implementation, acceptance gaps G01–G11, supported scope and next actions. M3–M5
 have implemented capabilities and selected native evidence; their remaining gates
-are open. Ordinary Git writes remain disabled. Exact publication/guided queues,
+are open. Ordinary desktop builds enable controlled Git writes through the default `desktop-writes` feature; trust and operation-specific checks still apply. Exact publication/guided queues,
 guarded SemVer Actions and optional AI settings/synthetic diagnostics/secure auth
 and native-reviewed source message suggestions have selected implementation and
 acceptance; hierarchical AI analysis, automatic commits, general backup/restore and

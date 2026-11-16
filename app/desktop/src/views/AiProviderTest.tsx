@@ -191,7 +191,7 @@ export function AiProviderTest({
       </button>
       <p>
         {buttonLabel === "Connect & Load Models"
-          ? "Checks that the server is reachable and retrieves its available models. A successful connection unlocks the Model and Model settings tabs. This loads the model list; it does not load an AI model into memory or send repository content."
+          ? "Checks that the server is reachable and retrieves its available models. Choose a model from the returned list. This loads the model list; it does not load an AI model into memory or send repository content."
           : "Check this provider and discover its model tags. Uses the current fields and sends no repository content."}
       </p>
       {status && <p role="status">{status}</p>}

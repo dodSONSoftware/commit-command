@@ -1,5 +1,7 @@
 # Commit Command implementation and completion runbook
 
+November 16 update: [current desktop workflows](../DESKTOP_UI_GUIDE.md) and [UI reconciliation/evidence](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) supersede earlier UI/default assumptions in this planning baseline. Inline repository selection, Changes ignore/editor/copy controls, shared feedback and Settings/Remotes/Activity revisions are implemented. Default `desktop-writes` is enabled; bounded clean fast-forward Pull is implemented under D-049. Historical case definitions/results remain evidence for their checkpoints; full native/accessibility/release acceptance still follows [execution status](../EXECUTION_STATUS.md).
+
 Prepared November 8, 2026. Baseline: `17ea585` on `main`, clean working tree before documentation changes. Audience: the engineer or coding agent completing the macOS first release.
 
 Complete the packages below in dependency order. Existing inspection, controlled Git writes, bulk commits, authenticated remote services, individual publication, guided push queues, SemVer Actions and assisted AI messages are implementation foundations to extend and validate. Do not rebuild them from the original milestone descriptions. Ordinary desktop Git trust grants, writes and remote execution remain disabled until package P14 closes.

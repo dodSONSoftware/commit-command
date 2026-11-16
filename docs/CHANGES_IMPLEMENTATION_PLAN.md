@@ -1,0 +1,27 @@
+# Repository Changes implementation
+
+## Final follow-up — November 16
+
+Changes/History/Remotes now uses one shared repository-view preference rather than independent per-repository choices. It applies to existing/new tabs, survives closing all tabs, and carries across workspace switches. Restart restores the active workspace’s shared choice. Old data migrates from the active/first tab; the additive repository_view field is authoritative and old per-tab view fields are compatibility mirrors. Individual file/commit/filter context is preserved.
+
+Known unpublished working-content stale reviews now show a plain-language File changed since review alert with Refresh and review again. Recovery refreshes and validates the original selected path/source set, reopens inspection and restores inclusion, but sends no new commit proposal until the user deliberately chooses Review commit again. No automatic retry loop or new-file enrollment is added; uncertain/published outcomes do not offer this recovery.
+
+A confirmed completed commit now clears the inspected path in saved navigation and clears transient inclusion/preview controls. The middle pane returns to “No file selected”, even when the refreshed status becomes clean. Cancellation/failure retains preparation; the existing revision guard still protects newly edited drafts.
+
+Staged rows expose a direct Unstage button and unstaged/new-file rows expose a matching Stage button. Each action targets its own row through the existing staging flow. Both include rename endpoints and preserve unrelated inclusion. Group selection remains available. The Review commit button is 50% taller, with a 48 px minimum at base scale.
+
+Filename inspection now toggles on/off per path and content source, independently of commit inclusion. With no inspected file, the middle pane is blank except for “No file selected”. Clearing inspection invalidates pending reads so late diff/file-content responses cannot restore a hidden preview. Keyboard navigation at the first/last row does not accidentally toggle the current row.
+
+Staged and working-file groups are now collapsible and start open. The preview heading includes a small copy button for the displayed filename/path. Message Clear is right-aligned, generation details is always visible, and explicit AI Assist has no redundant Send source dialog. Successful notifications are green and cancellation is red; View Operation results dismisses the originating card and does not carry it onto the results page.
+
+Untracked files expose Ignore. The bottom, default-collapsed Ignored files section supports search/paging/Unignore and a top-positioned root .gitignore editor with explicit Save/Cancel and concurrent-edit protection. Stop tracking and ignore was added then removed, including its backend contract; tracked files have no ignore mutation button. See the [ignore plan](IGNORED_FILES_IMPLEMENTATION_PLAN.md), [current guide](DESKTOP_UI_GUIDE.md#repository-changes) and [checkpoint evidence](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md). The final App/BulkCommit/CopyFileName check passed 105 tests; prior broader suite results below retain their original scope.
+
+1. Clarify commit inclusion and staged/working content, put staging actions beside their groups, place review beside the message, unify message actions, summarize options, and simplify the clean state.
+2. Add filename filtering without losing hidden inclusion, readable unified diffs with line numbers, and a header switch between changes and file contents.
+3. Scope file inspection loading locally; blur immediately for repository refresh, staging and commit work; improve result/recovery feedback and verify keyboard, errors, special files, responsive layout and regression behavior. Build and install in /Applications.
+
+Preserve existing Core review/authorization, content precedence, draft protection and write-result semantics. UI checks must not execute a commit or change staging in the user's repositories.
+
+Completed all three passes. Commit review and inclusion summary sit beside the message; options expose hooks/signing overrides; clean repositories omit empty staging groups. Group staging actions, explicit inclusion clearing and filter-aware counts preserve the existing source-selection rules. The diff renders line numbers and distinct additions/deletions while retaining patch markers and metadata. File inspection has local loading/error/retry; repository refresh, staging and commit processing use immediate modal blur with cancellation. Confirmed commit feedback includes repository, subject, short hash and History/Operation results navigation.
+
+Validation: full frontend suite passed 353 tests in 50 files. After the final file-view focus adjustment, the focused App/UnifiedDiff rerun passed all 75 tests. ESLint, TypeScript/Vite build, changed-file Prettier and git diff checks passed. The native development bundle built, was ad hoc signed and strictly verified; installed files in /Applications matched the build. Live checks at the existing UI scale confirmed readable diffs, hidden inclusion during filtering, preview switching, keyboard divider resizing and clean-state layout. Refresh completed too quickly to capture the overlay in the native screenshot; its immediate opening and cancellation were verified with a deferred-request regression test. No staging, commits or AI generation were executed against user repositories. Full VoiceOver and exhaustive window-size checks remain manual acceptance items.

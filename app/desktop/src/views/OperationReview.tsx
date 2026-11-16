@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { BulkReview } from "./BulkReview";
 import { value, type Bridge } from "../services/bridge";
 import type { Request } from "../services/request.generated";
 import type {
@@ -62,6 +63,7 @@ export function useOperationReview(bridge: Bridge, scope: string) {
 
   async function review(
     request: Extract<Request, { kind: keyof typeof operations }>,
+    callbacks?: { onExecuting?: (plan: ReviewDisplay) => void; owner?: symbol },
   ) {
     const active = context.current;
     if (!active || active.signal.aborted) return;
@@ -93,12 +95,17 @@ export function useOperationReview(bridge: Bridge, scope: string) {
       });
       return;
     }
-    const outcome = value(
-      await bridge.request({
+    callbacks?.onExecuting?.(plan);
+    const execution: Extract<Request, { kind: "execute_reviewed_operation" }> =
+      {
         kind: "execute_reviewed_operation",
         id: plan.id,
         operation,
-      }),
+      };
+    const outcome = value(
+      await (callbacks?.owner
+        ? bridge.request(execution, callbacks.owner)
+        : bridge.request(execution)),
       "executed",
     ).result;
     if (
@@ -120,6 +127,7 @@ export function useOperationReview(bridge: Bridge, scope: string) {
         message: `${operation === "pull" ? "Pull" : "Push"} result: ${String(outcome.phase).replaceAll("_", " ")}${issue ? ". " + issue : ""}`,
       });
     }
+    return { outcome };
   }
 
   const reviewDialog = (
@@ -127,7 +135,7 @@ export function useOperationReview(bridge: Bridge, scope: string) {
       {pushResult?.scope === scope && <p role="status">{pushResult.message}</p>}
       {display && display.operation && (
         <dialog
-          className="operation-review"
+          className={`operation-review${display.operation === "bulk_commit" ? " bulk-operation-review" : ""}`}
           ref={dialog}
           aria-label={display.title}
           onCancel={(event) => {
@@ -140,7 +148,28 @@ export function useOperationReview(bridge: Bridge, scope: string) {
             {display.operation !== "bulk_commit" && (
               <pre>{display.summary}</pre>
             )}
-            <pre>{display.content}</pre>
+            {display.operation === "bulk_commit" ? (
+              <>
+                {display.bulk ? (
+                  <BulkReview
+                    plan={display.bulk}
+                    bridge={bridge}
+                    workspace={scope}
+                  />
+                ) : (
+                  <p role="alert">
+                    Structured review is unavailable. Cancel and prepare a fresh
+                    review.
+                  </p>
+                )}
+                <details>
+                  <summary>Exact technical review</summary>
+                  <pre>{display.content}</pre>
+                </details>
+              </>
+            ) : (
+              <pre>{display.content}</pre>
+            )}
           </div>
           <footer>
             <button
@@ -153,16 +182,34 @@ export function useOperationReview(bridge: Bridge, scope: string) {
             <button
               type="button"
               className="primary"
+              disabled={
+                display.operation === "bulk_commit" &&
+                (!display.bulk?.executable ||
+                  !display.bulk.items.length ||
+                  display.bulk.items.some(
+                    (item) => item.issue || !item.selected.length,
+                  ))
+              }
               onClick={() =>
-                decision.current?.(Date.now() < display.expires_at_ms)
+                decision.current?.(
+                  Date.now() < display.expires_at_ms &&
+                    (display.operation !== "bulk_commit" ||
+                      (!!display.bulk?.executable &&
+                        display.bulk.items.length > 0 &&
+                        display.bulk.items.every(
+                          (item) => !item.issue && item.selected.length > 0,
+                        ))),
+                )
               }
             >
-              {labels[display.operation]}
+              {display.operation === "bulk_commit"
+                ? `Commit changes in ${display.bulk?.items.length ?? 0} ${display.bulk?.items.length === 1 ? "repository" : "repositories"}`
+                : labels[display.operation]}
             </button>
           </footer>
         </dialog>
       )}
     </>
   );
-  return { review, reviewDialog };
+  return { review, reviewDialog, reviewing: display !== null };
 }

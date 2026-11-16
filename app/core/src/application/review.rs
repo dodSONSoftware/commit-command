@@ -20,6 +20,8 @@ pub struct ReviewDisplay {
     pub expires_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<ReviewedOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bulk: Option<BatchReview>,
     pub title: String,
     pub summary: String,
     pub content: String,
@@ -286,7 +288,12 @@ impl Application {
             Action::UpstreamSetup(_) => Some(ReviewedOperation::SetUpstream),
             _ => None,
         };
+        let bulk = match &action {
+            Action::Batch(record) => Some(self.batch_review(record)?),
+            _ => None,
+        };
         let display = ReviewDisplay {
+            bulk,
             operation,
             id: id.clone(),
             allow_in_read_only_build,

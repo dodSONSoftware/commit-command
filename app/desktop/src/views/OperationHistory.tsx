@@ -56,6 +56,7 @@ const text = (value: string) =>
 export function OperationHistory({
   bridge,
   workspace,
+  workspaceName,
   entries,
   busy,
   act,
@@ -65,6 +66,7 @@ export function OperationHistory({
   enabled?: boolean;
   bridge: Bridge;
   workspace: string;
+  workspaceName?: string;
   entries: StoredWorktree[];
   busy: boolean;
   act: (action: () => Promise<void>) => Promise<void>;
@@ -77,6 +79,20 @@ export function OperationHistory({
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
   const applied = useRef<OperationAuditQuery>(emptyQuery);
+  const [appliedFilters, setAppliedFilters] = useState({
+    kind,
+    result,
+    worktree,
+    since,
+    until,
+  });
+  const filtersPending =
+    kind !== appliedFilters.kind ||
+    result !== appliedFilters.result ||
+    worktree !== appliedFilters.worktree ||
+    since !== appliedFilters.since ||
+    until !== appliedFilters.until;
+  const [applying, setApplying] = useState(false);
   const sequence = useRef(0);
   const load = useCallback(
     async (query: OperationAuditQuery) => {
@@ -92,12 +108,15 @@ export function OperationHistory({
             ? { items: [...previous.items, ...data.items], next: data.next }
             : data,
         );
+      return request === sequence.current;
     },
     [bridge, workspace],
   );
   useEffect(() => {
     const requests = sequence;
-    void act(() => load({ ...applied.current, offset: 0 }));
+    void act(async () => {
+      await load({ ...applied.current, offset: 0 });
+    });
     return () => {
       ++requests.current;
     };
@@ -108,30 +127,30 @@ export function OperationHistory({
     });
   return (
     <section>
-      <div className="page-title">
+      <header className="activity-header">
         <div>
-          <span className="eyebrow">DURABLE CORE RECORDS</span>
           <h1>Operation results</h1>
-          <p>
-            Local Git operations, commit batches, push publications, remote
-            observations and branch downloads and imports in one recorded
-            chronology. Reading history cannot repeat an operation or contact a
-            server.
+          {workspaceName && <strong>{workspaceName}</strong>}
+          <p className="muted">
+            Review recorded operations and their results across this workspace.
           </p>
         </div>
         <button
           disabled={busy}
           onClick={() =>
-            void act(() => load({ ...applied.current, offset: 0 }))
+            void act(async () => {
+              await load({ ...applied.current, offset: 0 });
+            })
           }
         >
           Refresh
         </button>
-      </div>
+      </header>
       <form
         className="activity-filters"
         onSubmit={(event) => {
           event.preventDefault();
+          if (busy || applying || !filtersPending) return;
           const query: OperationAuditQuery = {
             offset: 0,
             operation_kind: kind,
@@ -140,8 +159,17 @@ export function OperationHistory({
             since_ms: since ? Date.parse(`${since}T00:00:00Z`) : null,
             until_ms: until ? Date.parse(`${until}T23:59:59.999Z`) : null,
           };
-          applied.current = query;
-          void act(() => load(query));
+          setApplying(true);
+          void act(async () => {
+            try {
+              if (await load(query)) {
+                applied.current = query;
+                setAppliedFilters({ kind, result, worktree, since, until });
+              }
+            } finally {
+              setApplying(false);
+            }
+          });
         }}
       >
         <label>
@@ -213,14 +241,22 @@ export function OperationHistory({
             onChange={(e) => setUntil(e.target.value)}
           />
         </label>
-        <button disabled={busy}>Apply audit filters</button>
+        <button
+          className={
+            filtersPending && !busy && !applying ? "action-shine" : undefined
+          }
+          disabled={busy || applying || !filtersPending}
+        >
+          Apply audit filters
+        </button>
       </form>
-      <p>
-        Results describe recorded outcomes. Interrupted reviews carry no
-        authority. Needs attention includes partial batches, unresolved
-        publication, reconciliation and post-processing failures; inspect exact
-        details below. Remote OIDs describe past server observations, not
-        current synchronization.
+      <p className="operations-explanation">
+        Viewing results does not run operations or contact a server. Results
+        describe recorded outcomes. Interrupted reviews carry no authority.
+        Needs attention includes partial batches, unresolved publication,
+        reconciliation and post-processing failures; inspect exact details
+        below. Remote OIDs describe past server observations, not current
+        synchronization.
       </p>
       <div className="operations">
         {page?.items.length === 0 && (
@@ -228,6 +264,7 @@ export function OperationHistory({
         )}
         {page?.items.map((item) => (
           <section
+            className="operation-card"
             key={`${item.operation_kind}:${item.id}`}
             aria-label={`${operationName(item.operation_kind)} · ${item.id}`}
           >
@@ -235,7 +272,7 @@ export function OperationHistory({
               {operationName(item.operation_kind)} ·{" "}
               {item.result.replaceAll("_", " ")}
             </h2>
-            <p>
+            <p className="operation-card-meta">
               <code>{item.id}</code> ·{" "}
               <time>{new Date(item.created_at_ms).toISOString()}</time>
             </p>
@@ -366,6 +403,11 @@ export function OperationHistory({
             )}
             {item.record.kind === "batch" && (
               <article>
+                <span
+                  className={`badge ${item.record.value.record.phase === "complete" ? "success" : "warning"}`}
+                >
+                  {item.record.value.record.phase.replaceAll("_", " ")}
+                </span>
                 <p>
                   Batch phase:{" "}
                   {item.record.value.record.phase.replaceAll("_", " ")}. A
@@ -401,7 +443,9 @@ export function OperationHistory({
           <button
             disabled={busy}
             onClick={() =>
-              void act(() => load({ ...applied.current, offset: page.next! }))
+              void act(async () => {
+                await load({ ...applied.current, offset: page.next! });
+              })
             }
           >
             Load more results

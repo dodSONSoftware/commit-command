@@ -1,5 +1,13 @@
 # Commit Command desktop
 
+## Current interface — November 16, 2026
+
+Use the [desktop UI guide](../../docs/DESKTOP_UI_GUIDE.md) for the complete current workflow and the [reconciliation report](../../docs/reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) for test/install evidence. Bulk Commit now embeds searchable repository cards with immediate Overview selection updates; the chooser modal/Done step is removed. Changes has collapsible staged/working groups, a preview filename-copy icon, untracked Ignore and a collapsed ignored-file list with Unignore and a top-positioned root .gitignore editor. Stop tracking and ignore was removed.
+
+Settings has Appearance, AI and Workspaces panes, Command–Comma access, remembered pane/title, full-width content and automatic-save feedback. Refresh and write tasks use contextual blur/spinner overlays; immediate Overview refresh precedes its scan. Operation results uses pending-only Apply audit filters and dismiss-on-navigation write feedback. Generation details remains visible; explicit AI Assist authorizes the captured source without an extra Send source dialog. Source/destination revalidation and other request-purpose approvals still apply.
+
+The final code-changing local install passed 105 focused UI tests plus build/lint/type checks and installed signature/content comparison. Native visual/clipboard acceptance of that exact final bundle remains unrecorded. Desktop package/Tauri versions are 0.2.6 while root VERSION is 0.3.0; local ad hoc bundles are not release/notarization evidence.
+
 Tauri is a thin adapter to the presentation-independent Rust Core. Main, Settings and AI suggestions
 windows have separate command permissions. The application includes
 workspace inspection/monitoring, graph/activity/audit, controlled local/bulk commits,
@@ -109,7 +117,7 @@ HTTP endpoint is exposed.
 The main renderer presents explicit operation reviews for bulk commits and push
 publication. Preparing a review never executes its operation; execution requires a
 separate matching request. Ordinary direct Stage/Unstage/Commit flows execute their
-prepared selection. Saved-profile AI source transfers require exact native approval;
+prepared selection. Explicit AI Assist authorizes its captured repository context without an additional source dialog; other provider request purposes retain their native review requirements;
 unsaved Settings editors cannot send repository source. Reload and workspace
 changes invalidate pending context. Cancellation cannot promise rollback after publication.
 
@@ -156,12 +164,12 @@ from agent verification. Renderer mocks cannot close the remaining native gates.
 
 Graph/activity/audit exploration is implemented with automated M4 coverage. M5A
 adds an explicit Bulk Commit form and durable batch results through the same native
-review gate. Select worktrees in Overview, open Bulk Commit, choose messages/sources
+review gate. Select worktrees in Overview or directly in the inline Bulk Commit cards, choose messages/sources
 and exclusions, and prepare the exact native review. Refresh results after native
 execution. Selecting unfinished worktrees always requires a new review; published
 successes are excluded. Default builds enable controlled write preparation.
 See [M5A contracts](../../docs/architecture/M5A_LOCAL_BULK_COMMITS.md).
-Each repository also exposes on-demand **Remotes and upstream** inspection:
+Each repository exposes the **Remotes** tab, which loads local configuration automatically:
 effective fetch/push destinations, URL rewrites, origins, upstream/push-remote
 suggestions, redacted credential fields and policy warnings. Inspection contacts
 no servers and grants no network authority. See [remote boundary](../../docs/architecture/M5_REMOTE_BOUNDARY.md).
@@ -177,7 +185,7 @@ are in the completion handoff. Hunk staging, destructive mutations and expanded
 hook-manager execution remain outside the current first-release scope.
 
 See [M3 contracts](../../docs/architecture/M3_DESKTOP_AND_IPC.md),
-[current status](../../docs/IMPLEMENTATION_STATUS.md),
+[current status](../../docs/EXECUTION_STATUS.md),
 [handoff](../../docs/IMPLEMENTATION_HANDOFF.md), and
 [evidence](../../docs/validation/m3/README.md).
 

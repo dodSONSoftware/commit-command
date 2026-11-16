@@ -489,6 +489,11 @@ impl WorkspaceService {
             .optional()?
             .map(WorkspaceId))
     }
+    pub fn deactivate(&self) -> Result<()> {
+        self.database
+            .execute("DELETE FROM state WHERE key='active'", [])?;
+        Ok(())
+    }
     fn definition(&self, id: &WorkspaceId) -> Result<&Workspace> {
         self.config
             .workspaces

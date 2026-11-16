@@ -358,3 +358,29 @@ fn activity_does_not_prune_recent_ancestors_behind_older_committer_dates() {
     assert_eq!(page.commits[0].subject, b"recent ancestor");
     assert_eq!(before, tree_bytes(&f.repo));
 }
+
+#[test]
+fn shallow_activity_never_claims_complete_coverage() {
+    let f = Fixture::new();
+    f.commit_file();
+    let head = f.git(&["rev-parse", "HEAD"]);
+    fs::write(f.repo.join(".git/shallow"), head).unwrap();
+    let before = tree_bytes(&f.repo);
+    let at = String::from_utf8(f.git(&["show", "-s", "--format=%ct", "HEAD"]))
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap();
+    let page = activity::query(
+        &f.repo,
+        HistoryScope::LocalBranches,
+        at - 100,
+        at + 100,
+        100,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert!(!page.complete);
+    assert_eq!(page.commits.len(), 1);
+    assert_eq!(tree_bytes(&f.repo), before);
+}

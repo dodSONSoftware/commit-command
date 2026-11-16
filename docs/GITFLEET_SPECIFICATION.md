@@ -1,5 +1,13 @@
 # GitFleet — Product and Technical Specification
 
+## November 16 UI amendment (D-050)
+
+The final user-directed desktop workflow is documented in the [current UI guide](DESKTOP_UI_GUIDE.md). Changes / History / Remotes use one shared selected view across repositories; per-repository file and History context remain independent. Bulk review actions match the single-repository review action’s full-width sizing. It supersedes conceptual mockups and earlier UI proposals for the reviewed surfaces: default-expanded Overview activity with immediate refresh blur; consistent page headings; inline Bulk Commit repository selection shared with Overview; collapsible staged/working groups; untracked-only Ignore and reversible ignored-file/editor controls; a filename-copy action; always-visible generation details; scoped/dismissible success/cancellation feedback; contextual Remotes/authentication controls; Settings pane/save/layout improvements; and reduced-motion-aware faster action shine.
+
+Explicit AI Assist authorizes the captured source-generation request without the redundant Send repository source dialog. Core source/destination revalidation and all other purpose-specific approval contracts remain. No AI response grants Git-write authority. Stop tracking and ignore was explicitly removed; it is not a requirement or supported action. Existing tracked files stay tracked when matching ignore rules are edited.
+
+This amendment records implemented user choices, not complete accessibility, release or remote-compatibility acceptance. See the [reconciliation report](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md).
+
 Current implementation, acceptance and next work are maintained in
 [EXECUTION_STATUS.md](EXECUTION_STATUS.md). This document defines requirements
 and decisions; dated implementation/authorization appendices preserve their

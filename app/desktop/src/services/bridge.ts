@@ -4,6 +4,7 @@ import type {
   DesktopState,
   BulkComposerState,
   NativePath,
+  BatchView,
 } from "./response.generated";
 import type { Request } from "./request.generated";
 import type { Response } from "./response.generated";
@@ -28,7 +29,14 @@ export interface AiSuggestion {
   message: string;
   body_only: boolean;
 }
+export interface BulkProgress {
+  current?: string | null;
+  view: BatchView;
+}
 export interface Bridge {
+  onBulkProgress?(
+    changed: (progress: BulkProgress) => void,
+  ): Promise<() => void>;
   registerPreferencesFlush?(flush: () => Promise<void>): () => void;
   epoch: number;
   openAiSuggestions?(
@@ -39,9 +47,11 @@ export interface Bridge {
     workspace: string | null;
     worktree?: string;
     theme: string;
+    section?: "appearance" | "ai" | "workspaces";
   }): Promise<void>;
   onThemeChanged?(changed: (theme: string) => void): Promise<() => void>;
   onAboutRequested?(show: () => void): Promise<() => void>;
+  onSettingsRequested?(show: () => void): Promise<() => void>;
   openProjectRepository?(): Promise<void>;
   repositoryPathAction?(
     target: { workspace: string; worktree?: string },
@@ -76,6 +86,12 @@ interface Job {
   error?: { kind: string; message: string } | null;
 }
 export class NativeBridge implements Bridge {
+  onBulkProgress(changed: (progress: BulkProgress) => void) {
+    return getCurrentWebviewWindow().listen<BulkProgress>(
+      "commit-command-bulk-progress",
+      ({ payload }) => changed(payload),
+    );
+  }
   private preferencesFlush?: () => Promise<void>;
   registerPreferencesFlush(flush: () => Promise<void>) {
     this.preferencesFlush = flush;
@@ -112,6 +128,7 @@ export class NativeBridge implements Bridge {
     workspace: string | null;
     worktree?: string;
     theme: string;
+    section?: "appearance" | "ai" | "workspaces";
   }) {
     return invoke<void>("open_settings", {
       ...context,
@@ -123,6 +140,9 @@ export class NativeBridge implements Bridge {
       "commit-command-theme",
       ({ payload }) => changed(payload),
     );
+  }
+  onSettingsRequested(show: () => void) {
+    return getCurrentWebviewWindow().listen("commit-command-settings", show);
   }
   onAboutRequested(show: () => void) {
     return getCurrentWebviewWindow().listen("commit-command-about", show);

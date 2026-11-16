@@ -1,5 +1,7 @@
 # Commit Command completion requirement coverage
 
+November 16 update: [current desktop workflows](../DESKTOP_UI_GUIDE.md) and [UI reconciliation/evidence](../reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) supersede earlier UI/default assumptions in this planning baseline. Inline repository selection, Changes ignore/editor/copy controls, shared feedback and Settings/Remotes/Activity revisions are implemented. Default `desktop-writes` is enabled; bounded clean fast-forward Pull is implemented under D-049. Historical case definitions/results remain evidence for their checkpoints; full native/accessibility/release acceptance still follows [execution status](../EXECUTION_STATUS.md).
+
 Baseline `17ea585`, November 8, 2026. This is the execution routing appendix to [the runbook](COMPLETION_RUNBOOK.md) and [test catalog](COMPLETION_TEST_CATALOG.md). It covers every original requirement without marking new acceptance. Source/code ownership and historical evidence are also routed by [the existing crosswalk](../REQUIREMENT_EXECUTION_CROSSWALK.md).
 
 Package `P13` means both P13A and P13B where applicable. Case ranges are inclusive. “Implemented foundation” requires retaining its current regressions and closing the named remaining criteria; it is not a request to reimplement accepted services. At execution, add exact test names/evidence and disposition to the live status record. Final installed acceptance is tied to the candidate hash, not this table's baseline.

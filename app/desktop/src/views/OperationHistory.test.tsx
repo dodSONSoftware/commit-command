@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   act as reactAct,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -93,6 +94,22 @@ it("reads workspace-wide history, pages without replay, and refreshes to current
     />,
   );
   await screen.findAllByText("first");
+  const card = screen.getByRole("region", {
+    name: "remote observation · first",
+  });
+  expect(card).toHaveClass("operation-card");
+  expect(
+    within(card).getByRole("heading", {
+      name: "remote observation · complete",
+    }),
+  ).toBeVisible();
+  expect(card.querySelector(".operation-card-meta")).toHaveTextContent(
+    "first · 1970-01-01T00:00:00.000Z",
+  );
+  expect(screen.getByText(/Results describe recorded outcomes/)).toBeVisible();
+  expect(
+    screen.getByText(/Results describe recorded outcomes/).closest("details"),
+  ).toBeNull();
   expect(screen.getByText(/Reference absent/)).toHaveTextContent(
     "1970-01-01T00:00:00.000Z",
   );
@@ -532,4 +549,102 @@ it("shows a failed stage result without expanding technical details or offering 
   expect(
     screen.queryByRole("button", { name: "Inspect guarded recovery" }),
   ).toBeNull();
+});
+it("shines only for unapplied audit filters and disables after applying or reverting them", async () => {
+  const request = vi.fn<Bridge["request"]>().mockResolvedValue({
+    kind: "operation_audit",
+    value: { items: [], next: null },
+  });
+  render(
+    <OperationHistory
+      bridge={bridge(request)}
+      workspace="ws"
+      entries={[fixtureEntry("repo", "repo")]}
+      busy={false}
+      act={run}
+      revision={0}
+    />,
+  );
+  await screen.findByText("No recorded operations match these filters.");
+  const apply = screen.getByRole("button", { name: "Apply audit filters" });
+  expect(apply).toBeDisabled();
+  const fields = [
+    ["Audit operation type", "commit"],
+    ["Audit result", "cancelled"],
+    ["Audit repository", "repo"],
+    ["Audit since", "2026-11-01"],
+    ["Audit until", "2026-11-15"],
+  ];
+  for (const [label, value] of fields) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    expect(apply).toBeEnabled();
+    expect(apply).toHaveClass("action-shine");
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "" } });
+    expect(apply).toBeDisabled();
+    expect(apply).not.toHaveClass("action-shine");
+  }
+  fireEvent.change(screen.getByLabelText("Audit result"), {
+    target: { value: "cancelled" },
+  });
+  fireEvent.click(apply);
+  await screen.findByText("No recorded operations match these filters.");
+  expect(apply).toBeDisabled();
+  expect(apply).not.toHaveClass("action-shine");
+  expect(request).toHaveBeenLastCalledWith({
+    kind: "operation_audit",
+    workspace: "ws",
+    query: {
+      ...{
+        offset: 0,
+        worktree: null,
+        operation_kind: null,
+        since_ms: null,
+        until_ms: null,
+      },
+      result: "cancelled",
+    },
+  });
+});
+it("shows a yellow cancelled badge inside a cancelled Batch Commit card", async () => {
+  const item: OperationAuditEntry = {
+    id: "cancelled-batch",
+    created_at_ms: 0,
+    operation_kind: "batch_commit",
+    result: "cancelled",
+    record: {
+      kind: "batch",
+      value: {
+        record: {
+          id: "cancelled-batch",
+          version: 1,
+          workspace: "ws",
+          created_at_ms: 0,
+          phase: "cancelled",
+          issue: null,
+          items: [],
+        },
+        outcomes: [],
+      },
+    },
+  };
+  const request = vi.fn<Bridge["request"]>().mockResolvedValue({
+    kind: "operation_audit",
+    value: { items: [item], next: null },
+  });
+  render(
+    <OperationHistory
+      bridge={bridge(request)}
+      workspace="ws"
+      entries={[]}
+      busy={false}
+      act={run}
+      revision={0}
+    />,
+  );
+  const card = await screen.findByRole("region", {
+    name: "batch commit · cancelled-batch",
+  });
+  expect(
+    within(card).getByText("cancelled", { selector: ".badge" }),
+  ).toHaveClass("warning");
 });

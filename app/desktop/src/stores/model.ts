@@ -23,7 +23,9 @@ export const initialBulkComposer: BulkComposerState = {
   configurations: {},
 };
 export const initialState: DesktopState = {
+  destination: "repositories",
   version: 1,
+  repository_view: null,
   tabs: [],
   active_tab: null,
   selected: [],
@@ -34,6 +36,9 @@ export const initialState: DesktopState = {
   attention: "all",
   collapsed: [],
   density: "comfortable",
+  overview_details: false,
+  overview_calendar_collapsed: false,
+  overview_hide_zero_days: false,
   sidebar_collapsed: false,
   activity: initialActivityState,
   theme: "system",
@@ -108,17 +113,32 @@ export function toggleSelection(state: DesktopState, id: string): DesktopState {
       : [...state.selected, id],
   };
 }
+export function repositoryView(state: DesktopState): string {
+  return (
+    state.repository_view ??
+    state.tabs.find((tab) => tab.worktree === state.active_tab)?.view ??
+    state.tabs[0]?.view ??
+    "changes"
+  );
+}
+export function normalizeRepositoryViews(state: DesktopState): DesktopState {
+  const view = repositoryView(state);
+  return {
+    ...state,
+    repository_view: view,
+    tabs: state.tabs.map((tab) => ({ ...tab, view })),
+  };
+}
 export function openTab(
   state: DesktopState,
   entry: StoredWorktree,
 ): DesktopState {
-  if (state.tabs.some((t) => t.worktree === entry.id))
-    return { ...state, active_tab: entry.id };
-  const c = entry.status?.counts;
-  const dirty = c && c.staged + c.unstaged + c.untracked + c.conflicted > 0;
+  const normalized = normalizeRepositoryViews(state);
+  if (normalized.tabs.some((t) => t.worktree === entry.id))
+    return { ...normalized, active_tab: entry.id };
   const tab: RepositoryTab = {
     worktree: entry.id,
-    view: dirty ? "changes" : "history",
+    view: repositoryView(normalized),
     path: null,
     commit: null,
     parent: null,
@@ -126,11 +146,16 @@ export function openTab(
     scroll: 0,
     filter: "",
   };
-  return { ...state, active_tab: entry.id, tabs: [...state.tabs, tab] };
+  return {
+    ...normalized,
+    active_tab: entry.id,
+    tabs: [...normalized.tabs, tab],
+  };
 }
 export function closeTab(state: DesktopState, id: string): DesktopState {
   return {
     ...state,
+    repository_view: repositoryView(state),
     tabs: state.tabs.filter((t) => t.worktree !== id),
     active_tab: state.active_tab === id ? null : state.active_tab,
   };
@@ -172,9 +197,15 @@ export function updateTab(
   id: string,
   update: Partial<RepositoryTab>,
 ): DesktopState {
+  const view = update.view ?? repositoryView(state);
   return {
     ...state,
-    tabs: state.tabs.map((t) => (t.worktree === id ? { ...t, ...update } : t)),
+    repository_view: view,
+    tabs: state.tabs.map((tab) => ({
+      ...tab,
+      ...(tab.worktree === id ? update : {}),
+      view,
+    })),
   };
 }
 export const sortDefinitions = [

@@ -1,5 +1,9 @@
 # Commit Command project completion plan
 
+## November 16 implemented interface follow-up
+
+The [desktop UI guide](DESKTOP_UI_GUIDE.md) records implemented Overview/Activity, Bulk Commit, Remotes, Settings, Changes, ignore/editor and copy/feedback work. The [reconciliation report](reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) lists actual checks and remaining native/scale/accessibility/release limits. Those changes are no longer pending UI implementation proposals; full gate acceptance still follows execution status. Ordinary native defaults now include `desktop-writes`; read-only builds remain available. D-049 supersedes the earlier complete Pull deferral only for the implemented clean fast-forward envelope. Historical package/checkpoint prose below retains its original date and evidence.
+
 Reconciled November 7, 2026. This document defines detailed completion work
 packages and exit conditions. **[EXECUTION_STATUS.md](EXECUTION_STATUS.md) is the
 single current status, open-gate and next-action record.** Its G01–G11 queue maps
@@ -12,8 +16,7 @@ and complete measured usability and exact macOS distribution acceptance. Individ
 publication, guided push queues, assisted AI and SemVer Actions already exist.
 The [detailed completion handoff](implementation/README.md) supplies the updated
 execution sequence and granular remaining implementation/test instructions.
-Backup primitives precede later schema migrations. Ordinary writes remain disabled
-until applicable acceptance and an explicit default decision. First release is
+Backup primitives precede later schema migrations. Ordinary desktop builds currently enable controlled writes; remaining acceptance is tracked independently. First release is
 macOS; Linux and Windows are deferred. This reconciliation changes documentation
 only and does not authorize commits, push, live services or release actions.
 

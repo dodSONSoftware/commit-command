@@ -1,5 +1,13 @@
 # GitFleet Core — read-only workspaces, controlled writes and application services
 
+## Current application ignore services
+
+The November 16 desktop changes use typed application requests, not a new generic filesystem or Git command API. `IgnoreUntracked` validates a currently untracked, nonconflicted literal path and appends its anchored root ignore rule without staging or deleting the file. `IgnoredFiles` is a bounded local Git read with a search filter and 200-path pagination. `UnignorePath` removes exact root rules or appends appropriate literal exceptions, preserving other exclusions and restoring visibility without staging.
+
+`ReadGitignore` and `SaveGitignore` expose the root file through a 1 MiB UTF-8 editor contract. Save requires the original fingerprint, preserves CRLF, refuses unsafe file types/links and uses atomic replacement; conflicting external edits keep the UI draft. Native mutations remain gated by desktop write capability, active context and cancellation. These edits neither stage nor commit. The briefly added `StopTrackingAndIgnore` request was removed and is not part of the current application contract.
+
+See [current UI workflows](../../docs/DESKTOP_UI_GUIDE.md), [ignore implementation](src/application/ignore.rs), [Git integration tests](tests/m3_application.rs) and [validation reconciliation](../../docs/reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md). Older CLI/proof-of-concept material below retains its original checkpoint scope.
+
 Core remains one presentation-independent Rust crate. Default features expose
 workspace persistence and read-only Git services. `experimental-writes` still
 only enables the disposable commit lab; it is not production approval.

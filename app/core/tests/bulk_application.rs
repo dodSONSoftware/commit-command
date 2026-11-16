@@ -171,6 +171,18 @@ fn explicit_batch_commits_only_selected_repositories_and_never_nested_children_i
     let r = review(&mut t, selections);
     assert_eq!(before, tree_bytes(&t.f.repo));
     assert!(r.summary.contains("1 explicitly selected"));
+    let structured = r.bulk.as_ref().unwrap();
+    assert!(structured.executable);
+    assert_eq!(structured.items.len(), 1);
+    assert_eq!(structured.items[0].worktree, t.entries[parent].id.0);
+    assert_eq!(
+        structured.items[0].message,
+        format!("Batch item {parent}\n")
+    );
+    assert!(structured.items[0]
+        .selected
+        .iter()
+        .all(|p| p.source == ContentSource::WorkingTree));
     let result = confirm(&mut t, &r);
     assert_eq!(result.record.phase, BatchPhase::Complete);
     assert_eq!(result.outcomes.len(), 1);
@@ -228,6 +240,16 @@ fn stale_exclusion_blocks_entire_batch_before_any_repository_write() {
     let before = tree_bytes(&t.f.repo);
     let r = review(&mut t, selections);
     assert!(r.summary.contains("1 blocked"));
+    let structured = r.bulk.as_ref().unwrap();
+    assert!(!structured.executable);
+    assert_eq!(
+        structured
+            .items
+            .iter()
+            .filter(|item| item.issue.is_some())
+            .count(),
+        1
+    );
     let result = confirm(&mut t, &r);
     assert_eq!(result.record.phase, BatchPhase::Blocked);
     assert_eq!(before, tree_bytes(&t.f.repo));
@@ -1132,4 +1154,61 @@ fn linked_worktree_batch_reviews_both_branches_and_preserves_unselected_checkout
         b"linked working content\n"
     );
     assert_eq!(control, tree_bytes(&t.f.repo.join("child-1")));
+}
+
+#[test]
+fn batch_progress_reports_real_order_and_durable_outcomes_without_granting_authority() {
+    use std::sync::{Arc, Mutex};
+    let mut t = setup(2);
+    for i in 0..2 {
+        trust(&mut t, i);
+    }
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    t.app
+        .set_batch_progress_listener(Arc::new(move |event| recorded.lock().unwrap().push(event)));
+    let selections = (0..2).map(|i| selection(&t, i)).collect();
+    let r = review(&mut t, selections);
+    assert!(events.lock().unwrap().is_empty());
+    let plan = r.bulk.as_ref().unwrap();
+    let expected = plan
+        .items
+        .iter()
+        .map(|i| i.worktree.clone())
+        .collect::<Vec<_>>();
+    let result = confirm(&mut t, &r);
+    let events = events.lock().unwrap();
+    assert_eq!(result.record.phase, BatchPhase::Complete);
+    let started = events
+        .iter()
+        .filter_map(|e| e.current.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(started, expected);
+    assert_eq!(
+        events
+            .first()
+            .unwrap()
+            .view
+            .outcomes
+            .iter()
+            .filter(|o| o.published)
+            .count(),
+        0
+    );
+    assert_eq!(
+        events
+            .last()
+            .unwrap()
+            .view
+            .outcomes
+            .iter()
+            .filter(|o| o.published)
+            .count(),
+        2
+    );
+    assert_eq!(
+        events.last().unwrap().view.record.phase,
+        BatchPhase::Complete
+    );
+    assert!(events.iter().all(|e| e.view.record.id == plan.id));
 }

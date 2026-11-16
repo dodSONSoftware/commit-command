@@ -30,7 +30,11 @@ export function CommitMessageEditor({
   placeholder,
   actions,
   layoutKey = "commit",
+  hideRepeatedLabel = false,
+  clearable = false,
 }: {
+  hideRepeatedLabel?: boolean;
+  clearable?: boolean;
   label: string;
   value: string;
   onChange: (message: string) => void;
@@ -46,10 +50,6 @@ export function CommitMessageEditor({
   return (
     <fieldset className="commit-message-editor" disabled={disabled}>
       <legend>{label}</legend>
-      {actions}
-      <button type="button" onClick={() => setStructured(!structured)}>
-        {structured ? "Edit raw message" : "Edit subject and body"}
-      </button>
       {structured ? (
         <>
           <label>
@@ -89,7 +89,9 @@ export function CommitMessageEditor({
         </>
       ) : (
         <label>
-          {label}
+          <span className={hideRepeatedLabel ? "sr-only" : undefined}>
+            {label}
+          </span>
           <RememberedTextarea
             field={`${layoutKey}_message`}
             wrap="soft"
@@ -101,6 +103,23 @@ export function CommitMessageEditor({
           />
         </label>
       )}
+      <div className="commit-message-actions">
+        <button type="button" onClick={() => setStructured(!structured)}>
+          {structured ? "Edit raw message" : "Edit subject and body"}
+        </button>
+        {actions}
+        {clearable && (
+          <button
+            type="button"
+            className="clear-message"
+            aria-label={`Clear ${label}`}
+            disabled={!value.length}
+            onClick={() => onChange("")}
+          >
+            Clear
+          </button>
+        )}
+      </div>
     </fieldset>
   );
 }

@@ -7,6 +7,7 @@ pub struct RepositoryTab {
     pub worktree: String,
     #[serde(default)]
     pub pinned: bool,
+    /// Compatibility mirror; DesktopState.repository_view is authoritative.
     pub view: String,
     pub path: Option<NativePath>,
     pub commit: Option<String>,
@@ -85,6 +86,10 @@ pub enum OverviewSort {
 #[serde(deny_unknown_fields)]
 pub struct ActivityViewState {
     pub mode: ActivityMode,
+    #[serde(default)]
+    pub period: ActivityPeriod,
+    #[serde(default)]
+    pub selected_day: Option<String>,
     pub worktree: Option<String>,
     pub author: String,
     pub reference: String,
@@ -99,6 +104,16 @@ pub enum ActivityMode {
     Lanes,
     Heatmap,
 }
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityPeriod {
+    #[default]
+    Week,
+    Today,
+    Month,
+    Year,
+    Custom,
+}
 impl ActivityViewState {
     fn validate(&self) -> Result<()> {
         let dates_valid = match (self.since, self.until) {
@@ -112,7 +127,19 @@ impl ActivityViewState {
             }
             _ => false,
         };
-        if !dates_valid
+        let selected_day_valid = self.selected_day.as_ref().is_none_or(|day| {
+            day.len() == 10
+                && day.bytes().enumerate().all(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        c == b'-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                })
+        });
+        if (matches!(self.period, ActivityPeriod::Custom) && self.since.is_none())
+            || !selected_day_valid
+            || !dates_valid
             || self.author.len() > 512
             || self.reference.len() > 1024
             || self.author.contains('\0')
@@ -127,10 +154,24 @@ impl ActivityViewState {
         Ok(())
     }
 }
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceDestination {
+    #[default]
+    Repositories,
+    Activity,
+    Operations,
+    BulkCommit,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopState {
+    #[serde(default)]
+    pub destination: WorkspaceDestination,
     pub version: u32,
+    /// Shared view; per-tab views are compatibility mirrors of this selection.
+    #[serde(default)]
+    pub repository_view: Option<String>,
     pub tabs: Vec<RepositoryTab>,
     pub active_tab: Option<String>,
     pub selected: Vec<String>,
@@ -145,6 +186,12 @@ pub struct DesktopState {
     #[serde(default)]
     pub density: OverviewDensity,
     #[serde(default)]
+    pub overview_details: bool,
+    #[serde(default)]
+    pub overview_calendar_collapsed: bool,
+    #[serde(default)]
+    pub overview_hide_zero_days: bool,
+    #[serde(default)]
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub activity: ActivityViewState,
@@ -155,7 +202,9 @@ pub struct DesktopState {
 impl Default for DesktopState {
     fn default() -> Self {
         Self {
+            destination: WorkspaceDestination::default(),
             version: 1,
+            repository_view: None,
             tabs: Vec::new(),
             active_tab: None,
             selected: Vec::new(),
@@ -166,12 +215,34 @@ impl Default for DesktopState {
             attention: OverviewFilter::All,
             collapsed: Vec::new(),
             density: OverviewDensity::Comfortable,
+            overview_details: false,
+            overview_calendar_collapsed: false,
+            overview_hide_zero_days: false,
             sidebar_collapsed: false,
             activity: ActivityViewState::default(),
             theme: "system".into(),
             sidebar_width: 240,
             inspector_width: 400,
         }
+    }
+}
+impl DesktopState {
+    pub(super) fn normalize_repository_view(&mut self) {
+        let view = self
+            .repository_view
+            .clone()
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .find(|tab| Some(&tab.worktree) == self.active_tab.as_ref())
+                    .or_else(|| self.tabs.first())
+                    .map(|tab| tab.view.clone())
+            })
+            .unwrap_or_else(|| "changes".into());
+        for tab in &mut self.tabs {
+            tab.view = view.clone();
+        }
+        self.repository_view = Some(view);
     }
 }
 pub(super) fn migrate(writes: &mut ControlledWrites) -> Result<()> {
@@ -216,11 +287,12 @@ pub(super) fn load(writes: &mut ControlledWrites, id: &WorkspaceId) -> Result<De
             |r| r.get(0),
         )
         .optional()?;
-    let state = raw
+    let mut state = raw
         .map(|s| serde_json::from_str::<DesktopState>(&s))
         .transpose()?
         .unwrap_or_default();
     validate(&state)?;
+    state.normalize_repository_view();
     Ok(state)
 }
 pub(super) fn validate(s: &DesktopState) -> Result<()> {
@@ -231,7 +303,10 @@ pub(super) fn validate(s: &DesktopState) -> Result<()> {
             "Unsupported navigation schema",
         ));
     }
-    if !(180..=420).contains(&s.sidebar_width)
+    if s.repository_view
+        .as_ref()
+        .is_some_and(|view| !["changes", "history", "remotes"].contains(&view.as_str()))
+        || !(180..=420).contains(&s.sidebar_width)
         || !(240..=800).contains(&s.inspector_width)
         || s.collapsed.len() > 10_000
         || s.collapsed
@@ -285,7 +360,9 @@ pub(super) fn save(
     s: &DesktopState,
 ) -> Result<()> {
     validate(s)?;
-    writes.workspace.connection().execute("INSERT INTO desktop_state(workspace_id,payload) VALUES(?1,?2) ON CONFLICT(workspace_id) DO UPDATE SET payload=excluded.payload",params![id.0,serde_json::to_string(s)?])?;
+    let mut s = s.clone();
+    s.normalize_repository_view();
+    writes.workspace.connection().execute("INSERT INTO desktop_state(workspace_id,payload) VALUES(?1,?2) ON CONFLICT(workspace_id) DO UPDATE SET payload=excluded.payload",params![id.0,serde_json::to_string(&s)?])?;
     Ok(())
 }
 
@@ -436,6 +513,30 @@ mod sort_tests {
         let mut raw = serde_json::to_value(DesktopState::default()).unwrap();
         raw["activity"]["mode"] = serde_json::json!("unknown");
         assert!(serde_json::from_value::<DesktopState>(raw).is_err());
+    }
+    #[test]
+    fn activity_period_and_day_are_additive_and_validated() {
+        let mut raw = serde_json::to_value(DesktopState::default()).unwrap();
+        raw["activity"].as_object_mut().unwrap().remove("period");
+        raw["activity"]
+            .as_object_mut()
+            .unwrap()
+            .remove("selected_day");
+        let mut state: DesktopState = serde_json::from_value(raw).unwrap();
+        assert!(matches!(state.activity.period, ActivityPeriod::Week));
+        assert!(state.activity.selected_day.is_none());
+        state.activity.period = ActivityPeriod::Today;
+        validate(&state).unwrap();
+        let saved = serde_json::to_value(&state).unwrap();
+        assert_eq!(saved["activity"]["period"], "today");
+        state.activity.period = ActivityPeriod::Year;
+        state.activity.selected_day = Some("2024-02-29".into());
+        validate(&state).unwrap();
+        state.activity.selected_day = Some("invalid".into());
+        assert!(validate(&state).is_err());
+        state.activity.selected_day = None;
+        state.activity.period = ActivityPeriod::Custom;
+        assert!(validate(&state).is_err());
     }
     #[test]
     fn collapse_state_is_bounded_and_cannot_duplicate_keys() {
