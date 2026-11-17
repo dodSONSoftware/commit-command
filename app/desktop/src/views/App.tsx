@@ -1,3 +1,4 @@
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { CopyFileName } from "./CopyFileName";
 import { RepositoryPaneDivider } from "./RepositoryPaneDivider";
 import { RefreshingOverlay } from "./RefreshingOverlay";
@@ -88,6 +89,7 @@ import { HistoryInspector } from "./HistoryInspector";
 import { BulkCommit } from "./BulkCommit";
 import { scanIsContinuing, WorkspaceScanStatus } from "./WorkspaceScanStatus";
 import { RepositoryIdentityRecovery } from "./RepositoryIdentityRecovery";
+import { useOperationReview } from "./OperationReview";
 import { RepositoryRemoteStatus } from "./RepositoryRemoteStatus";
 import { RemoteInspector } from "./RemoteInspector";
 import { OperationHistory } from "./OperationHistory";
@@ -103,8 +105,55 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [scan, setScan] = useState<ScanSummary | null>(null);
   const [allEntries, setEntries] = useState<StoredWorktree[]>([]);
-  const entries = allEntries.filter((e) => !e.superseded_by);
+  const [upstreams, setUpstreams] = useState<
+    Record<
+      string,
+      {
+        generation: string;
+        ahead: number | null;
+        behind: number | null;
+        checked: number;
+        tip?: string;
+        incoming?: string[];
+        outgoing?: string[];
+        error?: string;
+      }
+    >
+  >({});
+  const entries = allEntries
+    .filter((e) => !e.superseded_by)
+    .map((e) => {
+      const result = upstreams[e.id];
+      const status = e.status;
+      if (
+        !result ||
+        !status?.tracking ||
+        result.generation !== status.generation ||
+        e.availability !== "available"
+      )
+        return e;
+      return {
+        ...e,
+        status: {
+          ...status,
+          upstreamTip: result.tip,
+          upstreamChecked: result.checked,
+          incoming: result.incoming,
+          outgoing: result.outgoing,
+          upstreamError: result.error,
+          tracking: {
+            ...status.tracking,
+            ahead: result.ahead,
+            behind: result.behind,
+          },
+        },
+      };
+    });
   const [nav, setNav] = useState<DesktopState>(initialState);
+  const [headerDock, setHeaderDock] = useState<HTMLDivElement | null>(null);
+  const [bulkReviewDock, setBulkReviewDock] = useState<HTMLDivElement | null>(
+    null,
+  );
   const [uiScale, setUiScale] = useState(100);
   const [bulkComposer, setBulkComposer] =
     useState<BulkComposerState>(initialBulkComposer);
@@ -363,6 +412,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         setWorkspace(ws);
         setBulkComposer(initialBulkComposer);
         setEntries([]);
+        setUpstreams({});
         setScan(null);
         setMonitor("Not monitoring");
         if (ws) {
@@ -864,6 +914,64 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     }),
     { dirty: 0, issues: 0 },
   );
+  const locationNeedsAttention = allEntries.some(
+    (entry) => !entry.superseded_by && entry.availability !== "available",
+  );
+  const recoveryPanel = (mode: "attention" | "history") =>
+    workspace &&
+    !workspaceUnavailable && (
+      <RepositoryIdentityRecovery
+        mode={mode}
+        onOpenParent={(entry) =>
+          void act(async () => {
+            if (!bridge.repositoryPathAction)
+              throw new Error("Finder actions are unavailable in this build");
+            await bridge.repositoryPathAction(
+              { workspace, worktree: entry.id },
+              "open_parent",
+            );
+          })
+        }
+        entries={allEntries}
+        drafts={nav.drafts}
+        busy={busy}
+        onRescan={() =>
+          act(async () => {
+            await bridge.request({ kind: "scan", workspace });
+            await inventory(workspace);
+          })
+        }
+        onOpen={(replacement) => {
+          setNav(openTab(nav, replacement));
+          setShowOperations(false);
+          setShowActivity(false);
+          setShowBulk(false);
+        }}
+      />
+    );
+  const { review: reviewOverview, reviewDialog: overviewDialog } =
+    useOperationReview(bridge, overviewActive ? (workspace ?? "") : "");
+  function reviewPull(entry: StoredWorktree) {
+    const target = entry.status?.upstreamTip;
+    if (!workspace || typeof target !== "string") return;
+    void act(async () => {
+      const result = await reviewOverview({
+        kind: "review_pull",
+        workspace,
+        worktree: entry.id,
+        expected_target: target,
+      });
+      if (result && context.current === workspace) {
+        setUpstreams((previous) => {
+          const next = { ...previous };
+          delete next[entry.id];
+          return next;
+        });
+        await load(true);
+      }
+    });
+  }
+  const pullDisabled = !writesEnabled || busy || writeBusy;
   return (
     <div
       className="shell"
@@ -871,6 +979,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       aria-busy={loading}
       inert={closing}
     >
+      {overviewDialog}
       <RefreshingOverlay
         open={refreshingOverview}
         label="Refreshing workspace"
@@ -1226,6 +1335,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                   })
                 }
               />
+              {recoveryPanel("history")}
             </details>
           )}
         </aside>
@@ -1269,172 +1379,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               });
           }}
         />
-        <main
-          tabIndex={-1}
-          className={`content${!workspace && !startupFailed ? " workspace-welcome-content" : ""}${workspace && nav.active_tab && !showBulk && !showActivity && !showOperations ? " repository-content" : ""}`}
-        >
-          {recoveryNotices.length > 0 && (
-            <div className="recovery-alert" role="status">
-              <strong>
-                Showing {recoveryNotices.length} recorded operation(s) needing
-                attention
-              </strong>
-              <span>
-                Inspection is read-only. Recovery never replays commits or
-                hooks.
-              </span>
-              <button
-                disabled={!workspace || busy}
-                onClick={() => void act(historyList)}
-              >
-                Inspect operation results
-              </button>
-              {batchRecovery
-                .filter((notice) => notice.workspace_id === workspace)
-                .map((notice) => (
-                  <button
-                    key={notice.operation_id}
-                    disabled={busy || writeBusy}
-                    onClick={() =>
-                      void act(async () => {
-                        await bridge.request({
-                          kind: "close_interrupted_push_batch",
-                          workspace: notice.workspace_id,
-                          id: notice.operation_id,
-                        });
-                        await load();
-                      })
-                    }
-                  >
-                    Close interrupted push queue · {notice.operation_id}
-                  </button>
-                ))}
-              {recoveryNotices
-                .filter((n) => n.workspace_id !== workspace)
-                .map((n) => (
-                  <button
-                    key={n.operation_id}
-                    disabled={busy || writeBusy}
-                    onClick={() =>
-                      void act(() => switchWorkspace(n.workspace_id))
-                    }
-                  >
-                    Open affected workspace ·{" "}
-                    {workspaces.find((w) => w.id === n.workspace_id)?.name ??
-                      n.workspace_id}
-                  </button>
-                ))}
-            </div>
-          )}
-          {writeNotice &&
-            !showOperations &&
-            writeNotice.workspace === workspace &&
-            writeNotice.worktree === entry?.id && (
-              <div
-                role="status"
-                className={`operation-feedback ${writeNotice.tone}`}
-              >
-                <div>
-                  <strong>{writeNotice.message}</strong>
-                  {writeNotice.commit && (
-                    <p>
-                      {repoName(entry!)} · {writeNotice.commit.subject}
-                      {writeNotice.commit.oid && (
-                        <>
-                          {" "}
-                          · <code>{writeNotice.commit.oid.slice(0, 8)}</code>
-                        </>
-                      )}
-                    </p>
-                  )}
-                  {writeNotice.commit?.completed && (
-                    <button
-                      onClick={() =>
-                        setNav(
-                          updateTab(nav, entry!.id, {
-                            view: "history",
-                            commit: writeNotice.commit!.oid ?? null,
-                          }),
-                        )
-                      }
-                    >
-                      Open in History
-                    </button>
-                  )}
-                  <button onClick={() => void historyList()}>
-                    View Operation results
-                  </button>
-                </div>
-                <button
-                  aria-label="Dismiss result"
-                  onClick={() => setWriteNotice(null)}
-                >
-                  ×
-                </button>
-              </div>
-            )}
-          {error && !startupFailed && (
-            <div role="alert" className="error">
-              <span>{error}</span>
-              {entry && (
-                <button
-                  onClick={() => {
-                    setError("");
-                    void historyList();
-                  }}
-                >
-                  View Operation results
-                </button>
-              )}
-              <button aria-label="Dismiss error" onClick={() => setError("")}>
-                ×
-              </button>
-            </div>
-          )}
-          {workspace &&
-            !workspaceUnavailable &&
-            scan &&
-            !scan.complete &&
-            !scanIsContinuing(scan) && (
-              <div role="alert" className="error">
-                <span>
-                  <strong>△ Discovery incomplete</strong>
-                  {scan.issues.length > 0 &&
-                    ` — ${scan.issues[0].error.message}`}
-                </span>
-                <button
-                  onClick={() => {
-                    setNav((current) => ({
-                      ...current,
-                      sidebar_collapsed: false,
-                    }));
-                    if (troubleshooting.current)
-                      troubleshooting.current.open = true;
-                  }}
-                >
-                  Show scan details
-                </button>
-              </div>
-            )}
-          {workspace && !workspaceUnavailable && (
-            <RepositoryIdentityRecovery
-              entries={allEntries}
-              drafts={nav.drafts}
-              busy={busy}
-              onRescan={() =>
-                act(async () => {
-                  await bridge.request({ kind: "scan", workspace });
-                  await inventory(workspace);
-                })
-              }
-              onOpen={(replacement) => {
-                setNav(openTab(nav, replacement));
-                setShowOperations(false);
-                setShowActivity(false);
-                setShowBulk(false);
-              }}
-            />
-          )}
+        <div className="workspace-column">
+          {locationNeedsAttention && recoveryPanel("attention")}
           {workspace &&
             !startupFailed &&
             !loading &&
@@ -1478,7 +1424,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                           ? `${entries.length} repositories · Local check complete.`
                           : "Local check incomplete. Some locations could not be inspected."
                         : "Showing previously recorded repository information."}{" "}
-                    Remote status is based on local tracking information.
+                    Refresh workspace checks configured upstreams.
                   </p>
                 </div>
                 {overviewActive && (
@@ -1489,6 +1435,58 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                       void act(async () => {
                         try {
                           await load(true);
+                          if (!workspace || context.current !== workspace)
+                            return;
+                          const current = value(
+                            await bridge.request({
+                              kind: "inventory",
+                              workspace,
+                            }),
+                            "inventory",
+                          );
+                          for (const entry of current.entries) {
+                            if (context.current !== workspace) break;
+                            if (
+                              entry.superseded_by ||
+                              entry.availability !== "available" ||
+                              !entry.status?.tracking
+                            )
+                              continue;
+                            const generation = entry.status.generation;
+                            let result;
+                            try {
+                              const comparison = value(
+                                await bridge.request({
+                                  kind: "check_upstream",
+                                  workspace,
+                                  worktree: entry.id,
+                                }),
+                                "upstream_comparison",
+                              );
+                              result = {
+                                generation,
+                                tip: comparison.upstream_tip,
+                                ahead: comparison.ahead,
+                                behind: comparison.behind,
+                                checked: comparison.observed_at_ms,
+                                incoming: comparison.incoming,
+                                outgoing: comparison.outgoing,
+                              };
+                            } catch (error) {
+                              result = {
+                                generation,
+                                ahead: null,
+                                behind: null,
+                                checked: Date.now(),
+                                error: String(error),
+                              };
+                            }
+                            if (context.current === workspace)
+                              setUpstreams((previous) => ({
+                                ...previous,
+                                [entry.id]: result,
+                              }));
+                          }
                         } finally {
                           setRefreshingOverview(false);
                         }
@@ -1514,779 +1512,958 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 >
                   Choose another workspace
                 </button>
+                {overviewActive && (
+                  <div
+                    className="overview-summary"
+                    aria-label="Repository summary filters"
+                  >
+                    <Metric
+                      label="All repositories"
+                      count={entries.length}
+                      active={attention === "all"}
+                      onSelect={() =>
+                        setNav((current) => ({ ...current, attention: "all" }))
+                      }
+                    />
+                    <Metric
+                      label="With changes"
+                      count={counts.dirty}
+                      active={attention === "modified"}
+                      onSelect={() =>
+                        setNav((current) => ({
+                          ...current,
+                          attention: "modified",
+                        }))
+                      }
+                    />
+                    <Metric
+                      label="Repository issues"
+                      count={counts.issues}
+                      active={attention === "issues"}
+                      onSelect={() =>
+                        setNav((current) => ({
+                          ...current,
+                          attention: "issues",
+                        }))
+                      }
+                    />
+                  </div>
+                )}
               </section>
             )}
-          {startupFailed ? (
-            <section
-              className="workspace-entry"
-              aria-labelledby="workspace-entry-title"
-            >
-              <h1 id="workspace-entry-title">
-                {loadStage === "opening"
-                  ? "Workspace could not be opened"
-                  : loadStage === "workspaces"
-                    ? "Workspace information could not be loaded"
-                    : loadStage === "presentation"
-                      ? "Your saved view could not be restored"
-                      : "Repositories could not be checked"}
-              </h1>
-              <p>
-                Retry opening, open another folder, or return to your saved
-                workspaces.
-              </p>
-              <button
-                className="primary"
-                onClick={() => void act(retryOpening)}
-              >
-                Retry opening
-              </button>
-              {attemptedWorkspace && (
-                <p className="workspace-location">
-                  {attemptedWorkspace.name} · {attemptedWorkspace.path}
-                </p>
-              )}
-              <button onClick={() => void act(create)}>
-                Open another folder…
-              </button>
-              <button onClick={() => void act(chooseAnotherWorkspace)}>
-                Choose another workspace
-              </button>
-              <details>
-                <summary>Technical details</summary>
-                <p>{error}</p>
-              </details>
-            </section>
-          ) : !workspace ? (
-            <section
-              className="workspace-welcome"
-              aria-labelledby="workspace-entry-title"
-            >
-              <div className="workspace-welcome-hero">
-                <h1 id="workspace-entry-title">No workspace open</h1>
-                <p>Open a folder containing your Git repositories.</p>
-                <button className="primary" onClick={() => void act(create)}>
-                  Open folder…
+          <div className="workspace-page-header-dock" ref={setHeaderDock} />
+          <main
+            tabIndex={-1}
+            className={`content${!workspace && !startupFailed ? " workspace-welcome-content" : ""}${workspace && nav.active_tab && !showBulk && !showActivity && !showOperations ? " repository-content" : ""}`}
+          >
+            {recoveryNotices.length > 0 && (
+              <div className="recovery-alert" role="status">
+                <strong>
+                  Showing {recoveryNotices.length} recorded operation(s) needing
+                  attention
+                </strong>
+                <span>
+                  Inspection is read-only. Recovery never replays commits or
+                  hooks.
+                </span>
+                <button
+                  disabled={!workspace || busy}
+                  onClick={() => void act(historyList)}
+                >
+                  Inspect operation results
                 </button>
+                {batchRecovery
+                  .filter((notice) => notice.workspace_id === workspace)
+                  .map((notice) => (
+                    <button
+                      key={notice.operation_id}
+                      disabled={busy || writeBusy}
+                      onClick={() =>
+                        void act(async () => {
+                          await bridge.request({
+                            kind: "close_interrupted_push_batch",
+                            workspace: notice.workspace_id,
+                            id: notice.operation_id,
+                          });
+                          await load();
+                        })
+                      }
+                    >
+                      Close interrupted push queue · {notice.operation_id}
+                    </button>
+                  ))}
+                {recoveryNotices
+                  .filter((n) => n.workspace_id !== workspace)
+                  .map((n) => (
+                    <button
+                      key={n.operation_id}
+                      disabled={busy || writeBusy}
+                      onClick={() =>
+                        void act(() => switchWorkspace(n.workspace_id))
+                      }
+                    >
+                      Open affected workspace ·{" "}
+                      {workspaces.find((w) => w.id === n.workspace_id)?.name ??
+                        n.workspace_id}
+                    </button>
+                  ))}
               </div>
-              {workspaces.length > 0 && (
-                <section aria-labelledby="saved-workspaces-title">
-                  <h2 id="saved-workspaces-title">Saved workspaces</h2>
-                  <div className="workspace-choice-list workspace-resume-list">
-                    {workspaces.map((w) => (
+            )}
+            {writeNotice &&
+              !showOperations &&
+              writeNotice.workspace === workspace &&
+              writeNotice.worktree === entry?.id && (
+                <div
+                  role="status"
+                  className={`operation-feedback ${writeNotice.tone}`}
+                >
+                  <div>
+                    <strong>{writeNotice.message}</strong>
+                    {writeNotice.commit && (
+                      <p>
+                        {repoName(entry!)} · {writeNotice.commit.subject}
+                        {writeNotice.commit.oid && (
+                          <>
+                            {" "}
+                            · <code>{writeNotice.commit.oid.slice(0, 8)}</code>
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {writeNotice.commit?.completed && (
                       <button
-                        key={w.id}
-                        onClick={() => void act(() => switchWorkspace(w.id))}
+                        onClick={() =>
+                          setNav(
+                            updateTab(nav, entry!.id, {
+                              view: "history",
+                              commit: writeNotice.commit!.oid ?? null,
+                            }),
+                          )
+                        }
                       >
-                        <strong>{w.name}</strong>
-                        <span>{pathText(w.display_root)}</span>
+                        Open in History
                       </button>
-                    ))}
+                    )}
+                    <button onClick={() => void historyList()}>
+                      View Operation results
+                    </button>
                   </div>
-                </section>
-              )}
-            </section>
-          ) : workspaceUnavailable ? (
-            <section
-              className="workspace-entry"
-              aria-labelledby="workspace-entry-title"
-            >
-              <h1 id="workspace-entry-title">Workspace folder unavailable</h1>
-              <p>{activeWorkspace?.name}</p>
-              <p className="path">
-                {activeWorkspace && pathText(activeWorkspace.display_root)}
-              </p>
-              <p>
-                Check that the folder or drive is available, then retry. You can
-                choose another workspace from the toolbar.
-              </p>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    await bridge.request({ kind: "scan", workspace });
-                    await inventory(workspace);
-                  })
-                }
-              >
-                Retry workspace
-              </button>
-              <button disabled={busy} onClick={() => void act(manage)}>
-                Manage workspaces…
-              </button>
-              <button disabled={busy} onClick={() => void act(create)}>
-                Open another folder…
-              </button>
-              {workspaces.length > 1 && (
-                <div className="workspace-choice-list">
-                  <h2>Other workspaces</h2>
-                  {workspaces
-                    .filter((w) => w.id !== workspace)
-                    .map((w) => (
-                      <button
-                        key={w.id}
-                        onClick={() => void act(() => switchWorkspace(w.id))}
-                      >
-                        <strong>{w.name}</strong>
-                        <span>{pathText(w.display_root)}</span>
-                      </button>
-                    ))}
+                  <button
+                    aria-label="Dismiss result"
+                    onClick={() => setWriteNotice(null)}
+                  >
+                    ×
+                  </button>
                 </div>
               )}
-            </section>
-          ) : showBulk && workspace ? (
-            <BulkCommit
-              workspaceName={activeWorkspace?.name}
-              onRefresh={async () => {
-                await bridge.request({ kind: "scan", workspace });
-                await inventory(workspace);
-              }}
-              onOpenChanges={(id) => {
-                const entry = entries.find((e) => e.id === id);
-                if (entry)
-                  setNav(
-                    updateTab(openTab(nav, entry), id, { view: "changes" }),
-                  );
-              }}
-              onRecovery={() => void historyList()}
-              revision={resultsRevision}
-              key={workspace}
-              bridge={bridge}
-              workspace={workspace}
-              entries={entries}
-              selected={nav.selected}
-              drafts={nav.drafts}
-              composer={bulkComposer}
-              setComposer={setBulkComposer}
-              setDraft={(id, text) => updateDraft(id, text, workspace)}
-              setSelected={(ids) =>
-                setNav((current) => ({ ...current, selected: ids }))
-              }
-              enabled={writesEnabled}
-              busy={busy || writeBusy}
-              act={act}
-            />
-          ) : showActivity && workspace ? (
-            <WorkspaceActivity
-              key={workspace}
-              bridge={bridge}
-              workspace={workspace}
-              entries={entries}
-              workspaceName={activeWorkspace?.name}
-              hideZeroDays={nav.overview_hide_zero_days ?? false}
-              onHideZeroDays={(hide) =>
-                setNav((current) => ({
-                  ...current,
-                  overview_hide_zero_days: hide,
-                }))
-              }
-              state={nav.activity}
-              onStateChange={(activity) =>
-                setNav((current) => ({ ...current, activity }))
-              }
-              act={act}
-              openCommit={(id, commit) => {
-                const e = entries.find((e) => e.id === id);
-                if (e) {
-                  setNav(
-                    updateTab(openTab(nav, e), id, {
-                      view: "history",
-                      commit,
-                      parent: null,
-                    }),
-                  );
-                  setShowActivity(false);
-                  setShowBulk(false);
-                }
-              }}
-            />
-          ) : showOperations ? (
-            workspace && (
-              <OperationHistory
+            {error && !startupFailed && (
+              <div role="alert" className="error">
+                <span>{error}</span>
+                {entry && (
+                  <button
+                    onClick={() => {
+                      setError("");
+                      void historyList();
+                    }}
+                  >
+                    View Operation results
+                  </button>
+                )}
+                <button aria-label="Dismiss error" onClick={() => setError("")}>
+                  ×
+                </button>
+              </div>
+            )}
+            {workspace &&
+              !workspaceUnavailable &&
+              scan &&
+              !scan.complete &&
+              !scanIsContinuing(scan) && (
+                <div role="alert" className="error">
+                  <span>
+                    <strong>△ Discovery incomplete</strong>
+                    {scan.issues.length > 0 &&
+                      ` — ${scan.issues[0].error.message}`}
+                  </span>
+                  <button
+                    onClick={() => {
+                      setNav((current) => ({
+                        ...current,
+                        sidebar_collapsed: false,
+                      }));
+                      if (troubleshooting.current)
+                        troubleshooting.current.open = true;
+                    }}
+                  >
+                    Show scan details
+                  </button>
+                </div>
+              )}
+            {startupFailed ? (
+              <section
+                className="workspace-entry"
+                aria-labelledby="workspace-entry-title"
+              >
+                <h1 id="workspace-entry-title">
+                  {loadStage === "opening"
+                    ? "Workspace could not be opened"
+                    : loadStage === "workspaces"
+                      ? "Workspace information could not be loaded"
+                      : loadStage === "presentation"
+                        ? "Your saved view could not be restored"
+                        : "Repositories could not be checked"}
+                </h1>
+                <p>
+                  Retry opening, open another folder, or return to your saved
+                  workspaces.
+                </p>
+                <button
+                  className="primary"
+                  onClick={() => void act(retryOpening)}
+                >
+                  Retry opening
+                </button>
+                {attemptedWorkspace && (
+                  <p className="workspace-location">
+                    {attemptedWorkspace.name} · {attemptedWorkspace.path}
+                  </p>
+                )}
+                <button onClick={() => void act(create)}>
+                  Open another folder…
+                </button>
+                <button onClick={() => void act(chooseAnotherWorkspace)}>
+                  Choose another workspace
+                </button>
+                <details>
+                  <summary>Technical details</summary>
+                  <p>{error}</p>
+                </details>
+              </section>
+            ) : !workspace ? (
+              <section
+                className="workspace-welcome"
+                aria-labelledby="workspace-entry-title"
+              >
+                <div className="workspace-welcome-hero">
+                  <h1 id="workspace-entry-title">No workspace open</h1>
+                  <p>Open a folder containing your Git repositories.</p>
+                  <button className="primary" onClick={() => void act(create)}>
+                    Open folder…
+                  </button>
+                </div>
+                {workspaces.length > 0 && (
+                  <section aria-labelledby="saved-workspaces-title">
+                    <h2 id="saved-workspaces-title">Saved workspaces</h2>
+                    <div className="workspace-choice-list workspace-resume-list">
+                      {workspaces.map((w) => (
+                        <button
+                          key={w.id}
+                          onClick={() => void act(() => switchWorkspace(w.id))}
+                        >
+                          <strong>{w.name}</strong>
+                          <span>{pathText(w.display_root)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </section>
+            ) : workspaceUnavailable ? (
+              <section
+                className="workspace-entry"
+                aria-labelledby="workspace-entry-title"
+              >
+                <h1 id="workspace-entry-title">Workspace folder unavailable</h1>
+                <p>{activeWorkspace?.name}</p>
+                <p className="path">
+                  {activeWorkspace && pathText(activeWorkspace.display_root)}
+                </p>
+                <p>
+                  Check that the folder or drive is available, then retry. You
+                  can choose another workspace from the toolbar.
+                </p>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await bridge.request({ kind: "scan", workspace });
+                      await inventory(workspace);
+                    })
+                  }
+                >
+                  Retry workspace
+                </button>
+                <button disabled={busy} onClick={() => void act(manage)}>
+                  Manage workspaces…
+                </button>
+                <button disabled={busy} onClick={() => void act(create)}>
+                  Open another folder…
+                </button>
+                {workspaces.length > 1 && (
+                  <div className="workspace-choice-list">
+                    <h2>Other workspaces</h2>
+                    {workspaces
+                      .filter((w) => w.id !== workspace)
+                      .map((w) => (
+                        <button
+                          key={w.id}
+                          onClick={() => void act(() => switchWorkspace(w.id))}
+                        >
+                          <strong>{w.name}</strong>
+                          <span>{pathText(w.display_root)}</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </section>
+            ) : showBulk && workspace ? (
+              <BulkCommit
+                headerDock={headerDock}
+                reviewDock={bulkReviewDock}
                 workspaceName={activeWorkspace?.name}
-                enabled={writesEnabled}
+                onRefresh={async () => {
+                  await bridge.request({ kind: "scan", workspace });
+                  await inventory(workspace);
+                }}
+                onOpenChanges={(id) => {
+                  const entry = entries.find((e) => e.id === id);
+                  if (entry)
+                    setNav(
+                      updateTab(openTab(nav, entry), id, { view: "changes" }),
+                    );
+                }}
+                onRecovery={() => void historyList()}
+                revision={resultsRevision}
                 key={workspace}
                 bridge={bridge}
                 workspace={workspace}
-                entries={allEntries}
-                busy={busy}
+                entries={entries}
+                selected={nav.selected}
+                drafts={nav.drafts}
+                composer={bulkComposer}
+                setComposer={setBulkComposer}
+                setDraft={(id, text) => updateDraft(id, text, workspace)}
+                setSelected={(ids) =>
+                  setNav((current) => ({ ...current, selected: ids }))
+                }
+                enabled={writesEnabled}
+                busy={busy || writeBusy}
                 act={act}
-                revision={resultsRevision}
               />
-            )
-          ) : !nav.active_tab ? (
-            <>
-              <div
-                className="overview-summary"
-                aria-label="Repository summary filters"
-              >
-                <Metric
-                  label="All repositories"
-                  count={entries.length}
-                  active={attention === "all"}
-                  onSelect={() =>
-                    setNav((current) => ({ ...current, attention: "all" }))
+            ) : showActivity && workspace ? (
+              <WorkspaceActivity
+                headerDock={headerDock}
+                key={workspace}
+                bridge={bridge}
+                workspace={workspace}
+                entries={entries}
+                workspaceName={activeWorkspace?.name}
+                hideZeroDays={nav.overview_hide_zero_days ?? false}
+                onHideZeroDays={(hide) =>
+                  setNav((current) => ({
+                    ...current,
+                    overview_hide_zero_days: hide,
+                  }))
+                }
+                state={nav.activity}
+                onStateChange={(activity) =>
+                  setNav((current) => ({ ...current, activity }))
+                }
+                act={act}
+                openCommit={(id, commit) => {
+                  const e = entries.find((e) => e.id === id);
+                  if (e) {
+                    setNav(
+                      updateTab(openTab(nav, e), id, {
+                        view: "history",
+                        commit,
+                        parent: null,
+                      }),
+                    );
+                    setShowActivity(false);
+                    setShowBulk(false);
                   }
-                />
-                <Metric
-                  label="With changes"
-                  count={counts.dirty}
-                  active={attention === "modified"}
-                  onSelect={() =>
-                    setNav((current) => ({ ...current, attention: "modified" }))
-                  }
-                />
-                <Metric
-                  label="Repository issues"
-                  count={counts.issues}
-                  active={attention === "issues"}
-                  onSelect={() =>
-                    setNav((current) => ({ ...current, attention: "issues" }))
-                  }
-                />
-              </div>
-              {workspace && (
-                <OverviewActivity
+                }}
+              />
+            ) : showOperations ? (
+              workspace && (
+                <OperationHistory
+                  headerDock={headerDock}
+                  workspaceName={activeWorkspace?.name}
+                  enabled={writesEnabled}
                   key={workspace}
                   bridge={bridge}
                   workspace={workspace}
-                  enabled={!loading && !busy && !writeBusy}
-                  suppressOverlay={refreshingOverview}
-                  revision={overviewRevision + resultsRevision}
-                  hideZeroDays={nav.overview_hide_zero_days ?? false}
-                  onHideZeroDays={(hide) =>
-                    setNav((current) => ({
-                      ...current,
-                      overview_hide_zero_days: hide,
-                    }))
-                  }
-                  collapsed={nav.overview_calendar_collapsed ?? false}
-                  onCollapsed={(collapsed) =>
-                    setNav((current) => ({
-                      ...current,
-                      overview_calendar_collapsed: collapsed,
-                    }))
-                  }
-                  onOpenDay={openActivityDay}
-                  onOpenActivity={() => openActivityDay()}
+                  entries={allEntries}
+                  busy={busy}
+                  act={act}
+                  revision={resultsRevision}
                 />
-              )}
-              {(nav.filter || attention !== "all") && (
-                <div className="workspace-filter-status">
-                  <span>
-                    Filters active:{" "}
-                    {[
-                      nav.filter ? `Search “${nav.filter}”` : "",
-                      attention !== "all"
-                        ? attentionChoices.find(
-                            (choice) => choice.value === attention,
-                          )?.label
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  <button
-                    onClick={() =>
-                      setNav((current) => ({
-                        ...current,
-                        filter: "",
-                        attention: "all",
-                      }))
-                    }
-                  >
-                    Reset filters
-                  </button>
-                </div>
-              )}
-              <div className="toolbar">
-                <div className="segmented" aria-label="Overview layout">
-                  <button
-                    aria-pressed={nav.layout === "table"}
-                    className={nav.layout === "table" ? "active" : ""}
-                    onClick={() => setNav({ ...nav, layout: "table" })}
-                  >
-                    Table
-                  </button>
-                  <button
-                    aria-pressed={nav.layout === "tree"}
-                    className={nav.layout === "tree" ? "active" : ""}
-                    onClick={() => setNav({ ...nav, layout: "tree" })}
-                  >
-                    Tree
-                  </button>
-                </div>
-                <label className="overview-search">
-                  Search
-                  <input
-                    className="search"
-                    aria-label="Filter repositories"
-                    placeholder="Search repositories, paths, branches…"
-                    value={nav.filter}
-                    onChange={(e) => setNav({ ...nav, filter: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Filter
-                  <select
-                    aria-label="Repository attention filter"
-                    value={attention}
-                    onChange={(e) => {
-                      const choice = attentionChoices.find(
-                        (item) => item.value === e.target.value,
-                      );
-                      if (choice) setNav({ ...nav, attention: choice.value });
-                    }}
-                  >
-                    {attentionChoices.map((choice) => (
-                      <option key={choice.value} value={choice.value}>
-                        {choice.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Sort
-                  <select
-                    aria-label="Sort repositories"
-                    value={nav.sort}
-                    onChange={(e) => {
-                      const choice = sortChoices.find(
-                        (item) => item.value === e.target.value,
-                      );
-                      if (choice) setNav({ ...nav, sort: choice.value });
-                    }}
-                  >
-                    {sortChoices
-                      .filter((choice) => !choice.value.startsWith("trust"))
-                      .map((choice) => (
-                        <option key={choice.value} value={choice.value}>
-                          {choice.label}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <details className="overview-options">
-                  <summary>View options</summary>
-                  <label>
-                    Density
-                    <select
-                      aria-label="Overview density"
-                      value={nav.density ?? "comfortable"}
-                      onChange={(event) => {
-                        const density = event.target.value;
-                        if (density === "comfortable" || density === "compact")
-                          setNav({ ...nav, density });
-                      }}
-                    >
-                      <option value="comfortable">Comfortable</option>
-                      <option value="compact">Compact</option>
-                    </select>
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={nav.overview_details ?? false}
-                      onChange={(event) =>
+              )
+            ) : !nav.active_tab ? (
+              <>
+                <WorkspacePageHeader target={headerDock}>
+                  {workspace && (
+                    <OverviewActivity
+                      key={workspace}
+                      bridge={bridge}
+                      workspace={workspace}
+                      enabled={!loading && !busy && !writeBusy}
+                      suppressOverlay={refreshingOverview}
+                      revision={overviewRevision + resultsRevision}
+                      hideZeroDays={nav.overview_hide_zero_days ?? false}
+                      onHideZeroDays={(hide) =>
                         setNav((current) => ({
                           ...current,
-                          overview_details: event.target.checked,
+                          overview_hide_zero_days: hide,
                         }))
                       }
+                      collapsed={nav.overview_calendar_collapsed ?? false}
+                      onCollapsed={(collapsed) =>
+                        setNav((current) => ({
+                          ...current,
+                          overview_calendar_collapsed: collapsed,
+                        }))
+                      }
+                      onOpenDay={openActivityDay}
+                      onOpenActivity={() => openActivityDay()}
                     />
-                    Show detailed columns
-                  </label>
-                </details>
-              </div>
-              <div
-                className={`selection-bar${nav.selected.length ? " has-selection" : ""}`}
-              >
-                <span role="status">
-                  {visible.length} of {entries.length} repositories
-                  {nav.selected.length > 0 &&
-                    ` · ${nav.selected.length} selected${hiddenSelected ? ` (${hiddenSelected} hidden by filters)` : ""}`}
-                </span>
-                {nav.layout === "tree" && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      aria-label="Select shown repositories"
-                      checked={
-                        visible.length > 0 && selectedShown === visible.length
-                      }
-                      disabled={!visible.length}
-                      ref={(input) => {
-                        if (input)
-                          input.indeterminate =
-                            selectedShown > 0 && selectedShown < visible.length;
-                      }}
-                      onChange={(event) => selectShown(event.target.checked)}
-                    />
-                    Select shown
-                  </label>
-                )}
-                {nav.selected.length > 0 && (
-                  <>
-                    <button
-                      onClick={() =>
-                        setNav((current) => ({
-                          ...current,
-                          destination: "bulk_commit",
-                        }))
-                      }
-                    >
-                      Review bulk commit…
-                    </button>
-                    <button
-                      onClick={() =>
-                        setNav((current) => ({ ...current, selected: [] }))
-                      }
-                    >
-                      Clear selection
-                    </button>
-                  </>
-                )}
-              </div>
-              {visible.length === 0 ? (
-                <div className="empty">
-                  <h2>
-                    {discovering
-                      ? "Looking for repositories…"
-                      : entries.length
-                        ? "No matching repositories"
-                        : scan && !scan.complete
-                          ? "Repository discovery is incomplete"
-                          : "No repositories found"}
-                  </h2>
-                  <p>
-                    {entries.length
-                      ? "Clear the filters to see all repositories."
-                      : discovering
-                        ? "Repositories will appear as they are discovered."
-                        : "Check the selected folder and its discovery settings, or rescan."}
-                  </p>
-                  {entries.length > 0 && (
-                    <button
-                      onClick={() =>
-                        setNav((current) => ({
-                          ...current,
-                          filter: "",
-                          attention: "all",
-                        }))
-                      }
-                    >
-                      Clear filters
-                    </button>
                   )}
-                </div>
-              ) : nav.layout === "table" ? (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th scope="col">
-                          <input
-                            type="checkbox"
-                            aria-label="Select shown repositories"
-                            checked={
-                              visible.length > 0 &&
-                              selectedShown === visible.length
-                            }
-                            ref={(input) => {
-                              if (input)
-                                input.indeterminate =
-                                  selectedShown > 0 &&
-                                  selectedShown < visible.length;
-                            }}
-                            onChange={(event) =>
-                              selectShown(event.target.checked)
-                            }
-                          />
-                        </th>
-                        <OverviewHeader
-                          column="path"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
+                  {(nav.filter || attention !== "all") && (
+                    <div className="workspace-filter-status">
+                      <span>
+                        Filters active:{" "}
+                        {[
+                          nav.filter ? `Search “${nav.filter}”` : "",
+                          attention !== "all"
+                            ? attentionChoices.find(
+                                (choice) => choice.value === attention,
+                              )?.label
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                      <button
+                        onClick={() =>
+                          setNav((current) => ({
+                            ...current,
+                            filter: "",
+                            attention: "all",
+                          }))
+                        }
+                      >
+                        Reset filters
+                      </button>
+                    </div>
+                  )}
+                  <div className="toolbar">
+                    <div className="segmented" aria-label="Overview layout">
+                      <button
+                        aria-pressed={nav.layout === "table"}
+                        className={nav.layout === "table" ? "active" : ""}
+                        onClick={() => setNav({ ...nav, layout: "table" })}
+                      >
+                        Table
+                      </button>
+                      <button
+                        aria-pressed={nav.layout === "tree"}
+                        className={nav.layout === "tree" ? "active" : ""}
+                        onClick={() => setNav({ ...nav, layout: "tree" })}
+                      >
+                        Tree
+                      </button>
+                    </div>
+                    <label className="overview-search">
+                      Search
+                      <input
+                        className="search"
+                        aria-label="Filter repositories"
+                        placeholder="Search repositories, paths, branches…"
+                        value={nav.filter}
+                        onChange={(e) =>
+                          setNav({ ...nav, filter: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Filter
+                      <select
+                        aria-label="Repository attention filter"
+                        value={attention}
+                        onChange={(e) => {
+                          const choice = attentionChoices.find(
+                            (item) => item.value === e.target.value,
+                          );
+                          if (choice)
+                            setNav({ ...nav, attention: choice.value });
+                        }}
+                      >
+                        {attentionChoices.map((choice) => (
+                          <option key={choice.value} value={choice.value}>
+                            {choice.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Sort
+                      <select
+                        aria-label="Sort repositories"
+                        value={nav.sort}
+                        onChange={(e) => {
+                          const choice = sortChoices.find(
+                            (item) => item.value === e.target.value,
+                          );
+                          if (choice) setNav({ ...nav, sort: choice.value });
+                        }}
+                      >
+                        {sortChoices
+                          .filter((choice) => !choice.value.startsWith("trust"))
+                          .map((choice) => (
+                            <option key={choice.value} value={choice.value}>
+                              {choice.label}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <details className="overview-options">
+                      <summary>View options</summary>
+                      <label>
+                        Density
+                        <select
+                          aria-label="Overview density"
+                          value={nav.density ?? "comfortable"}
+                          onChange={(event) => {
+                            const density = event.target.value;
+                            if (
+                              density === "comfortable" ||
+                              density === "compact"
+                            )
+                              setNav({ ...nav, density });
+                          }}
                         >
-                          Repository / relative path
-                        </OverviewHeader>
-                        <OverviewHeader
-                          column="branch"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
+                          <option value="comfortable">Comfortable</option>
+                          <option value="compact">Compact</option>
+                        </select>
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={nav.overview_details ?? false}
+                          onChange={(event) =>
+                            setNav((current) => ({
+                              ...current,
+                              overview_details: event.target.checked,
+                            }))
+                          }
+                        />
+                        Show detailed columns
+                      </label>
+                    </details>
+                  </div>
+                  <div
+                    className={`selection-bar${nav.selected.length ? " has-selection" : ""}`}
+                  >
+                    <span role="status">
+                      {visible.length} of {entries.length} repositories
+                      {nav.selected.length > 0 &&
+                        ` · ${nav.selected.length} selected${hiddenSelected ? ` (${hiddenSelected} hidden by filters)` : ""}`}
+                    </span>
+                    {nav.layout === "tree" && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label="Select shown repositories"
+                          checked={
+                            visible.length > 0 &&
+                            selectedShown === visible.length
+                          }
+                          disabled={!visible.length}
+                          ref={(input) => {
+                            if (input)
+                              input.indeterminate =
+                                selectedShown > 0 &&
+                                selectedShown < visible.length;
+                          }}
+                          onChange={(event) =>
+                            selectShown(event.target.checked)
+                          }
+                        />
+                        Select shown
+                      </label>
+                    )}
+                    {nav.selected.length > 0 && (
+                      <>
+                        <button
+                          onClick={() =>
+                            setNav((current) => ({
+                              ...current,
+                              destination: "bulk_commit",
+                            }))
+                          }
                         >
-                          Branch / HEAD
-                        </OverviewHeader>
-                        <th scope="col">Working tree</th>
-                        {nav.overview_details && (
-                          <>
-                            {" "}
-                            <OverviewHeader
-                              column="staged"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Staged
-                            </OverviewHeader>
-                            <OverviewHeader
-                              column="unstaged"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Unstaged
-                            </OverviewHeader>
-                            <OverviewHeader
-                              column="untracked"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Untracked
-                            </OverviewHeader>
-                            <OverviewHeader
-                              column="conflicts"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Conflicts
-                            </OverviewHeader>
-                          </>
-                        )}
-                        <OverviewHeader
-                          column="last_commit"
-                          sort={nav.sort}
-                          onSort={(sort) => setNav({ ...nav, sort })}
+                          Review bulk commit…
+                        </button>
+                        <button
+                          onClick={() =>
+                            setNav((current) => ({ ...current, selected: [] }))
+                          }
                         >
-                          Last commit
-                        </OverviewHeader>
-                        {nav.overview_details && (
-                          <>
-                            {" "}
-                            <OverviewHeader
-                              column="ahead"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Ahead (cached)
-                            </OverviewHeader>
-                            <OverviewHeader
-                              column="behind"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Behind (cached)
-                            </OverviewHeader>
-                          </>
-                        )}
-                        <th scope="col">Sync — local</th>
-                        {nav.overview_details && (
-                          <>
-                            {" "}
-                            <OverviewHeader
-                              column="status"
-                              sort={nav.sort}
-                              onSort={(sort) => setNav({ ...nav, sort })}
-                            >
-                              Status
-                            </OverviewHeader>
-                          </>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visible.map((e) => (
-                        <tr key={e.id}>
-                          <td>
+                          Clear selection
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </WorkspacePageHeader>
+                {visible.length === 0 ? (
+                  <div className="empty">
+                    <h2>
+                      {discovering
+                        ? "Looking for repositories…"
+                        : entries.length
+                          ? "No matching repositories"
+                          : scan && !scan.complete
+                            ? "Repository discovery is incomplete"
+                            : "No repositories found"}
+                    </h2>
+                    <p>
+                      {entries.length
+                        ? "Clear the filters to see all repositories."
+                        : discovering
+                          ? "Repositories will appear as they are discovered."
+                          : "Check the selected folder and its discovery settings, or rescan."}
+                    </p>
+                    {entries.length > 0 && (
+                      <button
+                        onClick={() =>
+                          setNav((current) => ({
+                            ...current,
+                            filter: "",
+                            attention: "all",
+                          }))
+                        }
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
+                ) : nav.layout === "table" ? (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th scope="col">
                             <input
                               type="checkbox"
-                              aria-label={`Select ${relative(e, root)}`}
-                              checked={nav.selected.includes(e.id)}
-                              onChange={() =>
-                                setNav(toggleSelection(nav, e.id))
+                              aria-label="Select shown repositories"
+                              checked={
+                                visible.length > 0 &&
+                                selectedShown === visible.length
+                              }
+                              ref={(input) => {
+                                if (input)
+                                  input.indeterminate =
+                                    selectedShown > 0 &&
+                                    selectedShown < visible.length;
+                              }}
+                              onChange={(event) =>
+                                selectShown(event.target.checked)
                               }
                             />
-                          </td>
-                          <td>
-                            <button
-                              className="repo-name"
-                              onClick={() => setNav(openTab(nav, e))}
-                            >
-                              {repoName(e)}
-                            </button>
-                            {relative(e, root) !== repoName(e) && (
-                              <small className="table-path">
-                                {relative(e, root)}
-                              </small>
-                            )}
-                          </td>
-                          <td>
-                            <span className="branch">
-                              ⑂{" "}
-                              {e.status?.branch?.replace("refs/heads/", "") ??
-                                (e.status?.detached
-                                  ? "Detached HEAD"
-                                  : "Unavailable")}
-                            </span>
-                          </td>
-                          <td>
-                            <RepositoryWorkingState entry={e} />
-                          </td>
+                          </th>
+                          <OverviewHeader
+                            column="path"
+                            sort={nav.sort}
+                            onSort={(sort) => setNav({ ...nav, sort })}
+                          >
+                            Repository / relative path
+                          </OverviewHeader>
+                          <OverviewHeader
+                            column="branch"
+                            sort={nav.sort}
+                            onSort={(sort) => setNav({ ...nav, sort })}
+                          >
+                            Branch / HEAD
+                          </OverviewHeader>
+                          <th scope="col">Working tree</th>
                           {nav.overview_details && (
                             <>
                               {" "}
-                              <td>{e.status?.counts.staged ?? "—"}</td>
-                              <td>{e.status?.counts.unstaged ?? "—"}</td>
-                              <td>{e.status?.counts.untracked ?? "—"}</td>
-                              <td>{e.status?.counts.conflicted ?? "—"}</td>
+                              <OverviewHeader
+                                column="staged"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Staged
+                              </OverviewHeader>
+                              <OverviewHeader
+                                column="unstaged"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Unstaged
+                              </OverviewHeader>
+                              <OverviewHeader
+                                column="untracked"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Untracked
+                              </OverviewHeader>
+                              <OverviewHeader
+                                column="conflicts"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Conflicts
+                              </OverviewHeader>
                             </>
                           )}
-                          <td>
-                            <span
-                              className="commit-subject"
-                              title={
-                                e.status?.last_commit
-                                  ? bytes(e.status.last_commit.message).split(
-                                      "\n",
-                                    )[0]
-                                  : undefined
-                              }
-                            >
-                              {e.status?.last_commit
-                                ? bytes(e.status.last_commit.message).split(
-                                    "\n",
-                                  )[0]
-                                : "—"}
-                            </span>
-                            {e.status?.last_commit && (
-                              <small className="table-path">
-                                Committed{" "}
-                                {new Date(
-                                  e.status.last_commit.committer_time * 1000,
-                                ).toLocaleDateString()}
-                              </small>
-                            )}
-                            {nav.overview_details && (
-                              <small className="table-path">
-                                {e.status
-                                  ? `Observed ${new Date(e.status.observed_at_ms).toLocaleTimeString()}`
-                                  : "Not observed"}
-                              </small>
-                            )}
-                          </td>
+                          <OverviewHeader
+                            column="last_commit"
+                            sort={nav.sort}
+                            onSort={(sort) => setNav({ ...nav, sort })}
+                          >
+                            Last commit
+                          </OverviewHeader>
                           {nav.overview_details && (
                             <>
                               {" "}
-                              <td title="Local comparison against cached upstream; not a live server observation">
-                                {e.status?.tracking?.ahead ?? "—"}
-                              </td>
-                              <td title="Local comparison against cached upstream; not a live server observation">
-                                {e.status?.tracking?.behind ?? "—"}
-                              </td>
+                              <OverviewHeader
+                                column="ahead"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Ahead
+                              </OverviewHeader>
+                              <OverviewHeader
+                                column="behind"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Behind
+                              </OverviewHeader>
                             </>
                           )}
-                          <td>
-                            <RepositoryRemoteStatus
-                              snapshot={e.status}
-                              compact
-                            />
-                          </td>
+                          <th scope="col">Sync</th>
                           {nav.overview_details && (
                             <>
                               {" "}
-                              <td>
-                                <span
-                                  className={`badge ${e.availability !== "available" || e.issue || !e.status || e.status.counts.conflicted ? "warning" : e.status && e.status.counts.staged + e.status.counts.unstaged + e.status.counts.untracked > 0 ? "modified" : "success"}`}
-                                >
-                                  {overviewStatus(e) ?? "Not observed"}
-                                </span>
-
-                                {e.issue && (
-                                  <small className="issue">
-                                    {e.issue.message}
-                                  </small>
-                                )}
-                              </td>
+                              <OverviewHeader
+                                column="status"
+                                sort={nav.sort}
+                                onSort={(sort) => setNav({ ...nav, sort })}
+                              >
+                                Status
+                              </OverviewHeader>
                             </>
                           )}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="tree">
-                  {buildTree(visible, root).map((node) => (
-                    <Tree
-                      key={node.key}
-                      node={node}
-                      selected={nav.selected}
-                      collapsed={nav.collapsed ?? []}
-                      collapse={(key, collapsed) =>
-                        setNav((current) =>
-                          collapseTree(current, key, collapsed),
-                        )
+                      </thead>
+                      <tbody>
+                        {visible.map((e) => (
+                          <tr key={e.id}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${relative(e, root)}`}
+                                checked={nav.selected.includes(e.id)}
+                                onChange={() =>
+                                  setNav(toggleSelection(nav, e.id))
+                                }
+                              />
+                            </td>
+                            <td>
+                              <button
+                                className="repo-name"
+                                onClick={() => setNav(openTab(nav, e))}
+                              >
+                                {repoName(e)}
+                              </button>
+                              {relative(e, root) !== repoName(e) && (
+                                <small className="table-path">
+                                  {relative(e, root)}
+                                </small>
+                              )}
+                            </td>
+                            <td>
+                              <span className="branch">
+                                ⑂{" "}
+                                {e.status?.branch?.replace("refs/heads/", "") ??
+                                  (e.status?.detached
+                                    ? "Detached HEAD"
+                                    : "Unavailable")}
+                              </span>
+                            </td>
+                            <td>
+                              <RepositoryWorkingState entry={e} />
+                            </td>
+                            {nav.overview_details && (
+                              <>
+                                {" "}
+                                <td>{e.status?.counts.staged ?? "—"}</td>
+                                <td>{e.status?.counts.unstaged ?? "—"}</td>
+                                <td>{e.status?.counts.untracked ?? "—"}</td>
+                                <td>{e.status?.counts.conflicted ?? "—"}</td>
+                              </>
+                            )}
+                            <td>
+                              <span
+                                className="commit-subject"
+                                title={
+                                  e.status?.last_commit
+                                    ? bytes(e.status.last_commit.message).split(
+                                        "\n",
+                                      )[0]
+                                    : undefined
+                                }
+                              >
+                                {e.status?.last_commit
+                                  ? bytes(e.status.last_commit.message).split(
+                                      "\n",
+                                    )[0]
+                                  : "—"}
+                              </span>
+                              {e.status?.last_commit && (
+                                <small className="table-path">
+                                  Committed{" "}
+                                  {new Date(
+                                    e.status.last_commit.committer_time * 1000,
+                                  ).toLocaleDateString()}
+                                </small>
+                              )}
+                              {nav.overview_details && (
+                                <small className="table-path">
+                                  {e.status
+                                    ? `Observed ${new Date(e.status.observed_at_ms).toLocaleTimeString()}`
+                                    : "Not observed"}
+                                </small>
+                              )}
+                            </td>
+                            {nav.overview_details && (
+                              <>
+                                {" "}
+                                <td>{e.status?.tracking?.ahead ?? "—"}</td>
+                                <td>{e.status?.tracking?.behind ?? "—"}</td>
+                              </>
+                            )}
+                            <td>
+                              <RepositoryRemoteStatus
+                                onPull={() => reviewPull(e)}
+                                pullDisabled={pullDisabled}
+                                snapshot={e.status}
+                                compact
+                              />
+                            </td>
+                            {nav.overview_details && (
+                              <>
+                                {" "}
+                                <td>
+                                  <span
+                                    className={`badge ${e.availability !== "available" || e.issue || !e.status || e.status.counts.conflicted ? "warning" : e.status && e.status.counts.staged + e.status.counts.unstaged + e.status.counts.untracked > 0 ? "modified" : "success"}`}
+                                  >
+                                    {overviewStatus(e) ?? "Not observed"}
+                                  </span>
+
+                                  {e.issue && (
+                                    <small className="issue">
+                                      {e.issue.message}
+                                    </small>
+                                  )}
+                                </td>
+                              </>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="tree">
+                    {buildTree(visible, root).map((node) => (
+                      <Tree
+                        key={node.key}
+                        pull={reviewPull}
+                        pullDisabled={pullDisabled}
+                        node={node}
+                        selected={nav.selected}
+                        collapsed={nav.collapsed ?? []}
+                        collapse={(key, collapsed) =>
+                          setNav((current) =>
+                            collapseTree(current, key, collapsed),
+                          )
+                        }
+                        open={(e) => setNav(openTab(nav, e))}
+                        select={(id) => setNav(toggleSelection(nav, id))}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : entry && tab && !entry.superseded_by ? (
+              <Repository
+                key={`${workspace}/${entry.id}`}
+                bridge={bridge}
+                workspace={workspace!}
+                entry={entry}
+                onWorktreeChange={(updated) => {
+                  if (context.current === workspace)
+                    setEntries((current) =>
+                      current.map((item) =>
+                        item.id === updated.id ? updated : item,
+                      ),
+                    );
+                }}
+                nav={nav}
+                setNav={setNav}
+                setDraft={(message) =>
+                  updateDraft(entry.id, message, workspace)
+                }
+                beginDraftUpdate={() => beginDraftUpdate(entry.id, workspace)}
+                act={act}
+                busy={busy || writeBusy}
+                propose={propose}
+                resultsRevision={resultsRevision}
+                writeEnabled={writesEnabled}
+                onOperationResults={() => void historyList()}
+                pushPlanning={
+                  workspace ? (
+                    <PushDependencyPlanner
+                      enabled={writesEnabled}
+                      activeBatch={
+                        guidedPushBatch?.plan.workspace === workspace
+                          ? guidedPushBatch
+                          : null
                       }
-                      open={(e) => setNav(openTab(nav, e))}
-                      select={(id) => setNav(toggleSelection(nav, id))}
+                      onBatch={setGuidedPushBatch}
+                      revision={resultsRevision}
+                      key={`${workspace}:${resultsRevision}`}
+                      bridge={bridge}
+                      workspace={workspace}
+                      entries={entries}
+                      busy={busy}
+                      act={act}
                     />
-                  ))}
-                </div>
-              )}
-            </>
-          ) : entry && tab && !entry.superseded_by ? (
-            <Repository
-              key={`${workspace}/${entry.id}`}
-              bridge={bridge}
-              workspace={workspace!}
-              entry={entry}
-              onWorktreeChange={(updated) => {
-                if (context.current === workspace)
-                  setEntries((current) =>
-                    current.map((item) =>
-                      item.id === updated.id ? updated : item,
-                    ),
-                  );
-              }}
-              nav={nav}
-              setNav={setNav}
-              setDraft={(message) => updateDraft(entry.id, message, workspace)}
-              beginDraftUpdate={() => beginDraftUpdate(entry.id, workspace)}
-              act={act}
-              busy={busy || writeBusy}
-              propose={propose}
-              resultsRevision={resultsRevision}
-              writeEnabled={writesEnabled}
-              onOperationResults={() => void historyList()}
-              pushPlanning={
-                workspace ? (
-                  <PushDependencyPlanner
-                    enabled={writesEnabled}
-                    activeBatch={
-                      guidedPushBatch?.plan.workspace === workspace
-                        ? guidedPushBatch
-                        : null
-                    }
-                    onBatch={setGuidedPushBatch}
-                    revision={resultsRevision}
-                    key={`${workspace}:${resultsRevision}`}
-                    bridge={bridge}
-                    workspace={workspace}
-                    entries={entries}
-                    busy={busy}
-                    act={act}
-                  />
-                ) : null
-              }
-            />
-          ) : (
-            <div className="empty">
-              <h1>Repository unavailable</h1>
-              <p>
-                This tab and its draft are preserved. Review repository identity
-                recovery above or rescan; no other repository is substituted.
-              </p>
-            </div>
+                  ) : null
+                }
+              />
+            ) : (
+              <div className="empty">
+                <h1>Repository unavailable</h1>
+                <p>
+                  This tab and its draft are preserved. Review repository
+                  identity recovery above or rescan; no other repository is
+                  substituted.
+                </p>
+              </div>
+            )}
+          </main>
+          {showBulk && (
+            <div ref={setBulkReviewDock} className="bulk-review-dock" />
           )}
-        </main>
+        </div>
       </div>
       {workspace ? (
         <footer inert={loading}>
@@ -2342,6 +2519,8 @@ function Metric({
   );
 }
 function Tree({
+  pull,
+  pullDisabled,
   node,
   selected,
   collapsed,
@@ -2349,6 +2528,8 @@ function Tree({
   open,
   select,
 }: {
+  pull: (entry: StoredWorktree) => void;
+  pullDisabled: boolean;
   node: TreeNode;
   selected: string[];
   collapsed: readonly string[];
@@ -2383,12 +2564,19 @@ function Tree({
                   "Branch unavailable"}
               </span>
               <RepositoryWorkingState entry={node.entry} />
-              <RepositoryRemoteStatus snapshot={node.entry.status} compact />
+              <RepositoryRemoteStatus
+                snapshot={node.entry.status}
+                onPull={() => pull(node.entry!)}
+                pullDisabled={pullDisabled}
+                compact
+              />
             </div>
           )}
           {node.children.map((n) => (
             <Tree
               key={n.key}
+              pull={pull}
+              pullDisabled={pullDisabled}
               node={n}
               selected={selected}
               collapsed={collapsed}
@@ -2414,7 +2602,12 @@ function Tree({
               "Branch unavailable"}
           </span>
           <RepositoryWorkingState entry={node.entry} />
-          <RepositoryRemoteStatus snapshot={node.entry.status} compact />
+          <RepositoryRemoteStatus
+            snapshot={node.entry.status}
+            onPull={() => pull(node.entry!)}
+            pullDisabled={pullDisabled}
+            compact
+          />
         </div>
       ) : (
         <span>{node.label}</span>
@@ -3559,6 +3752,7 @@ function Repository({
               </div>
               <div className="composer-content">
                 <CommitMessageEditor
+                  resizeScope={`${workspace}/${entry.id}`}
                   actions={
                     <AiCommitFill
                       buttonLabel="AI Assist"

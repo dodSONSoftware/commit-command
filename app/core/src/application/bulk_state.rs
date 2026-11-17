@@ -22,6 +22,8 @@ pub struct BatchConfiguration {
 #[serde(deny_unknown_fields)]
 pub struct BulkComposerState {
     pub version: u32,
+    #[serde(default)]
+    pub sharing_enabled: bool,
     pub message: String,
     pub configurations: BTreeMap<String, BatchConfiguration>,
 }
@@ -29,6 +31,7 @@ impl Default for BulkComposerState {
     fn default() -> Self {
         Self {
             version: 1,
+            sharing_enabled: false,
             message: String::new(),
             configurations: BTreeMap::new(),
         }
@@ -110,7 +113,16 @@ impl Application {
             )
             .optional()?;
         let state = match raw {
-            Some(raw) if raw.len() <= 2 * 1024 * 1024 => serde_json::from_str(&raw)?,
+            Some(raw) if raw.len() <= 2 * 1024 * 1024 => {
+                let mut state: BulkComposerState = serde_json::from_str(&raw)?;
+                if !serde_json::from_str::<serde_json::Value>(&raw)?
+                    .as_object()
+                    .is_some_and(|value| value.contains_key("sharing_enabled"))
+                {
+                    state.message.clear();
+                }
+                state
+            }
             Some(_) => return Err(invalid("Stored bulk-composer state exceeds size limits")),
             None => BulkComposerState::default(),
         };

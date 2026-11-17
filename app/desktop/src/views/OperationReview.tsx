@@ -181,7 +181,11 @@ export function useOperationReview(bridge: Bridge, scope: string) {
             </button>
             <button
               type="button"
-              className="primary"
+              className={
+                display.operation === "bulk_commit"
+                  ? "primary action-shine"
+                  : "primary"
+              }
               disabled={
                 display.operation === "bulk_commit" &&
                 (!display.bulk?.executable ||

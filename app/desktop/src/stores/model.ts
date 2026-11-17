@@ -18,6 +18,7 @@ export const initialActivityState: ActivityViewState = {
   until: null,
 };
 export const initialBulkComposer: BulkComposerState = {
+  sharing_enabled: false,
   version: 1,
   message: "",
   configurations: {},

@@ -218,6 +218,16 @@ fn local_target(root: &Path, url: &str, policy: &remote::TransportOptions) -> Re
     }
     Ok(target)
 }
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct UpstreamComparison {
+    pub upstream_tip: String,
+    pub ahead: u64,
+    pub behind: u64,
+    pub observed_at_ms: u64,
+    pub incoming: Vec<String>,
+    pub outgoing: Vec<String>,
+}
+
 impl ControlledWrites {
     fn persist_observation(&mut self, stored: &StoredObservation) -> Result<()> {
         let payload = serde_json::to_string(stored)?;
@@ -255,6 +265,127 @@ impl ControlledWrites {
             ));
         }
         Ok(stored)
+    }
+    pub(crate) fn check_upstream(
+        &mut self,
+        workspace: &WorkspaceId,
+        entry: &crate::workspace::StoredWorktree,
+        options: &ReadOptions,
+    ) -> Result<UpstreamComparison> {
+        let config = self.application_remotes(entry, options)?;
+        let remote = config
+            .upstream_remote
+            .as_deref()
+            .ok_or_else(|| unsupported("No upstream configured"))?;
+        let reference = config
+            .upstream_ref
+            .as_deref()
+            .ok_or_else(|| unsupported("No upstream branch configured"))?;
+        let plan = self.propose_observation(workspace, entry, remote, reference, options)?;
+        let observed = self.execute_observation(&plan, options.cancellation.clone())?;
+        if let Some(issue) = observed.issue {
+            return Err(fail(issue.kind, &issue.message));
+        }
+        let tip = observed
+            .oid
+            .ok_or_else(|| unsupported("Upstream branch missing on server"))?;
+        let root = entry.metadata.root.to_path()?;
+        let head = inspection::read(&root, options, |s| {
+            inspection::output_text(s.git(&["rev-parse", "--verify", "HEAD"])?)
+        })?;
+        let local = ObjectId::parse(&head, &entry.metadata.object_format)?;
+        let range = format!("{}...{}", local.hex, tip.hex);
+        let args = ["rev-list", "--left-right", "--count", &range, "--"];
+        let mut alternate = None;
+        let counts = match inspection::read(&root, options, |s| s.git(&args)) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                // New remote commits may be absent locally. Compare the isolated download
+                // with the local graph without importing refs or touching the worktree.
+                let capture = self.propose_capture(workspace, entry, &plan.id, options)?;
+                let result = self.execute_capture(&capture, options.cancellation.clone())?;
+                if let Some(issue) = result.issue {
+                    return Err(fail(issue.kind, &issue.message));
+                }
+                if result.artifact.is_none() {
+                    return Err(unsupported("Upstream history unavailable"));
+                }
+                let dir = self
+                    .workspace
+                    .data_directory()
+                    .join("network")
+                    .join(&capture.transport.id);
+                let mut cmd = command(&capture.transport, &root, &dir.join("home"))?;
+                cmd.env(
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                    std::env::join_paths([dir.join("transport.git/objects")])
+                        .map_err(|_| unsupported("Unsupported object directory path"))?,
+                )
+                .args(args);
+                let output = process::bounded_input(cmd, options, None)?;
+                if !output.status.success() {
+                    return Err(unsupported("Cannot compare upstream history"));
+                }
+                alternate = Some((capture.transport, dir));
+                output.stdout
+            }
+        };
+        let text = inspection::output_text(counts)?;
+        let (ahead, behind) = text
+            .split_once('\t')
+            .ok_or_else(|| unsupported("Invalid comparison counts"))?;
+        let summaries = |from: &str, to: &str| -> Result<Vec<String>> {
+            let range = format!("{from}..{to}");
+            let args = [
+                "log",
+                "--no-decorate",
+                "--no-show-signature",
+                "--format=%h %s",
+                "-50",
+                &range,
+                "--",
+            ];
+            let bytes = if let Some((transport, dir)) = &alternate {
+                let mut cmd = command(transport, &root, &dir.join("home"))?;
+                cmd.env(
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                    std::env::join_paths([dir.join("transport.git/objects")])
+                        .map_err(|_| unsupported("Unsupported object directory path"))?,
+                )
+                .args(args);
+                let result = process::bounded_input(cmd, options, None)?;
+                if !result.status.success() {
+                    return Err(unsupported("Cannot read upstream commits"));
+                }
+                result.stdout
+            } else {
+                inspection::read(&root, options, |session| session.git(&args))?
+            };
+            Ok(String::from_utf8_lossy(&bytes)
+                .lines()
+                .map(str::to_owned)
+                .collect())
+        };
+        Ok(UpstreamComparison {
+            upstream_tip: tip.hex.clone(),
+            ahead: ahead
+                .parse()
+                .map_err(|_| unsupported("Invalid ahead count"))?,
+            behind: behind
+                .parse()
+                .map_err(|_| unsupported("Invalid behind count"))?,
+            observed_at_ms: observed.observed_at_ms.ok_or_else(stale)?,
+            incoming: if behind == "0" {
+                Vec::new()
+            } else {
+                summaries(&local.hex, &tip.hex)?
+            },
+            outgoing: if ahead == "0" {
+                Vec::new()
+            } else {
+                summaries(&tip.hex, &local.hex)?
+            },
+        })
     }
     pub(crate) fn propose_observation(
         &mut self,

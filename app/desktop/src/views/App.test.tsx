@@ -992,9 +992,8 @@ it("keeps a historical tab and draft separate from the replacement and active in
   );
   await screen.findByRole("heading", { name: "Repository unavailable" });
   expect(screen.queryByRole("textbox", { name: "Commit message" })).toBeNull();
-  await userEvent.click(
-    screen.getByText("Historical repository identities · 1"),
-  );
+  await userEvent.click(screen.getByText("Workspace troubleshooting"));
+  await userEvent.click(screen.getByText("Repository history · 1"));
   expect(
     screen.getByRole("textbox", { name: /Preserved historical draft/ }),
   ).toHaveValue("Keep this draft");
@@ -2359,7 +2358,7 @@ it("keeps recorded repositories usable if the opening check fails and exposes re
   expect(screen.getByText(/Filters active: Search/)).toBeVisible();
   expect(
     screen.getByRole("region", { name: "Workspace status" }),
-  ).toHaveTextContent("Remote status is based on local tracking information");
+  ).toHaveTextContent("Refresh workspace checks configured upstreams.");
   await userEvent.click(screen.getByRole("button", { name: "Reset filters" }));
   expect(
     screen.getByRole("textbox", { name: "Filter repositories" }),
@@ -2388,8 +2387,10 @@ it("selects only shown repositories, reports hidden selections, and offers the b
     screen.getByRole("button", { name: "Review bulk commit…" }),
   );
   expect(
-    await screen.findByRole("textbox", { name: "Shared commit message" }),
+    await screen.findByRole("heading", { name: "Bulk Commit" }),
   ).toBeVisible();
+  const shared = screen.getByText("Shared commit message · Disabled");
+  expect(shared.closest("details")).not.toHaveAttribute("open");
 });
 it("uses summary filters and preserves key status when switching to Tree", async () => {
   const { bridge } = fake();

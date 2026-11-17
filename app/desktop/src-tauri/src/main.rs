@@ -396,7 +396,8 @@ async fn set_ui_scale<R: tauri::Runtime>(
         return Err("UI scale must be 75–200 percent in increments of five".into());
     }
     let previous = state.ui_scale.load(std::sync::atomic::Ordering::Acquire);
-    let windows: Vec<_> = ["main", "settings", "review"]
+    // Settings keeps its opening scale so the controls stay stable during preview.
+    let windows: Vec<_> = ["main", "review"]
         .iter()
         .filter_map(|label| window.app_handle().get_webview_window(label))
         .collect();
@@ -474,6 +475,7 @@ fn mutating_request(request: &Request) -> bool {
             | Request::ReviewAuthentication { .. }
             | Request::ReviewTrust { .. }
             | Request::ReviewBatch { .. }
+            | Request::CheckUpstream { .. }
             | Request::ReviewRemoteObservation { .. }
             | Request::ReviewPushCheck { .. }
             | Request::ReviewPushPublication { .. }
@@ -538,6 +540,7 @@ fn dispatch<R: tauri::Runtime>(
                 | Request::ReviewAiDiscovery { .. }
                 | Request::ReviewAiModelLoad { .. }
                 | Request::ReviewAiInference { .. }
+                | Request::ReviewBulkAiMessages { .. }
                 | Request::ReviewAiMessages { .. }
                 | Request::ReviewAiEditorTest { .. }
                 | Request::ReviewAiImport { .. }
@@ -549,6 +552,7 @@ fn dispatch<R: tauri::Runtime>(
                 | Request::ReviewAuthentication { .. }
                 | Request::ReviewTrust { .. }
                 | Request::ReviewBatch { .. }
+                | Request::CheckUpstream { .. }
                 | Request::ReviewRemoteObservation { .. }
                 | Request::ReviewPushCheck { .. }
                 | Request::ReviewPushPublication { .. }

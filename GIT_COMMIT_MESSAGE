@@ -1,20 +1,15 @@
-feat: improve repository review and workspace workflows
+feat: add upstream reviews and optional shared AI commit drafts
 
-[0.4.0] Bronze Ferret
+[0.5.0] Brass Ferret
 
-- changes: Add per-file Stage/Unstage, toggleable previews, filename copying, readable diffs and resizable panes
-- ignore: Add untracked-file ignore, searchable ignored-file previews, Unignore and a guarded root .gitignore editor
-- navigation: Share Changes/History/Remotes selection across repositories and migrate legacy saved state
-- workspace: Add startup recovery, saved-folder matching, workspace closing and separate-workspace creation
-- activity: Unify UTC periods, timeline/repository/calendar views, refresh overlays and shallow-history coverage
-- bulk: Combine repository selection/readiness cards, clarify message sources, expose structured review/progress and clear completed selections
-- remotes: Rework connection/task/authentication controls and disable the entire task card without configured remotes
-- settings: Improve pane restoration, full-width layouts, save feedback, AI setup and saved-workspace management
-- feedback: Dismiss operation notices on results navigation, explain stale commit reviews and offer explicit refresh/review recovery
-- ai: Keep generation details visible and use explicit AI Assist source authorization without a redundant dialog
-- tests/docs: Expand regression coverage and document current workflows, acceptance limits and local installation evidence
-- VERSION: Increment the root release version from 0.3.0 to 0.4.0
-- README.md: Place Bronze Ferret release information immediately below the project title
-- CHANGELOG.md: Add the dated 0.4.0 entry and preserve the prior 0.3.0 release
+- AI: Generate local repository drafts and optional shared overviews using Git-derived change metadata and stale-source checks
+- Overview: Check configured upstreams, display incoming and outgoing commits, and review fast-forward pulls against observed targets
+- Desktop: Fix page scrolling, dock attention and review areas, compact Bulk Commit cards, and move repository history into troubleshooting
+- Preferences: Persist independent editor sizes and keep Settings scale stable while previewing application zoom
+- Presentation: Synchronize page-wide shine, update application icons and banners, and clarify the About description
+- Tests: Cover revised AI, recovery, sync review, preferences and shine behavior and repair UI validation expectations
+- VERSION: Increment from 0.4.0 to 0.5.0
+- README.md: Update Brass Ferret release information
+- CHANGELOG.md: Record the 0.5.0 changes while preserving earlier releases
 
 developed by Randel Dodson and AI

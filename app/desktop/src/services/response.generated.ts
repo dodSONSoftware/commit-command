@@ -111,6 +111,11 @@ export type Data =
       [k: string]: unknown;
     }
   | {
+      kind: "upstream_comparison";
+      value: UpstreamComparison;
+      [k: string]: unknown;
+    }
+  | {
       kind: "remotes";
       value: Inspection;
       [k: string]: unknown;
@@ -1264,6 +1269,18 @@ export interface AiEffective {
  */
 export interface AppPreferences {
   generation_timeout_seconds?: number;
+  scoped_textarea_heights?: {
+    [k: string]: {
+      ai_stop?: number;
+      ai_system?: number;
+      bulk_body?: number;
+      bulk_message?: number;
+      bulk_subject?: number;
+      commit_body?: number;
+      commit_message?: number;
+      commit_subject?: number;
+    };
+  };
   textarea_heights?: {
     ai_stop?: number;
     ai_system?: number;
@@ -2191,6 +2208,7 @@ export interface BulkComposerState {
     [k: string]: BatchConfiguration;
   };
   message: string;
+  sharing_enabled?: boolean;
   version: number;
 }
 /**
@@ -2203,6 +2221,19 @@ export interface BatchConfiguration {
   message_source?: BatchMessageSource | null;
   mode: BatchMode;
   signing: SigningPreference;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "UpstreamComparison".
+ */
+export interface UpstreamComparison {
+  ahead: number;
+  behind: number;
+  incoming: string[];
+  observed_at_ms: number;
+  outgoing: string[];
+  upstream_tip: string;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `Response`'s JSON-Schema

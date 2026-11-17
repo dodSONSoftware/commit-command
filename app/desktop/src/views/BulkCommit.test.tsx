@@ -200,10 +200,19 @@ function setup({
     },
   };
 }
-const shared = (text = "Shared message") =>
+const shared = (text = "Shared message") => {
+  const summary = document.querySelector(
+    ".bulk-shared-message",
+  ) as HTMLDetailsElement;
+  summary.open = true;
+  const toggle = screen.getByRole("checkbox", {
+    name: "Enable shared commit message",
+  });
+  if (!(toggle as HTMLInputElement).checked) fireEvent.click(toggle);
   fireEvent.change(screen.getByLabelText("Shared commit message"), {
     target: { value: text },
   });
+};
 const review = () =>
   fireEvent.click(
     screen.getByRole("button", { name: /^Review \d+ repositor/ }),
@@ -234,6 +243,15 @@ it("explains conflicts, missing status, no changes and missing messages before r
   expect(
     screen.getByRole("button", { name: "Review 3 repositories" }),
   ).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Review 3 repositories" }),
+  ).toHaveClass("warning-shine");
+  expect(
+    screen
+      .getByRole("button", { name: "Select alpha" })
+      .closest(".bulk-chooser-row"),
+  ).toHaveClass("warning-shine");
+  expect(document.querySelector(".warning-text-shine")).not.toBeNull();
   expect(screen.getAllByText("Conflicts").length).toBeGreaterThan(0);
   expect(screen.getByText("Unavailable")).toBeTruthy();
   expect(screen.getByText("No eligible changes")).toBeTruthy();
@@ -243,22 +261,9 @@ it("explains conflicts, missing status, no changes and missing messages before r
     false,
   );
 });
-it("makes draft precedence explicit and preserves repository drafts when switching message sources", async () => {
+it("appends the shared overview to local messages without replacing drafts", async () => {
   const f = setup();
   shared();
-  expect(
-    screen.getByText("Reusing an existing repository draft."),
-  ).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Use shared message · beta" }),
-  );
-  expect(f.setDraft).not.toHaveBeenCalled();
-  expect(
-    screen.getByText("A repository draft is saved and currently unused."),
-  ).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Customize message · beta" }),
-  );
   expect(screen.getByLabelText("Repository message · beta")).toHaveValue(
     "Saved repository draft",
   );
@@ -271,26 +276,15 @@ it("makes draft precedence explicit and preserves repository drafts when switchi
         expect.objectContaining({ worktree: "a", message: "Shared message" }),
         expect.objectContaining({
           worktree: "b",
-          message: "Saved repository draft",
+          message: "Saved repository draft\n\nGlobal\nShared message\n",
         }),
       ],
     }),
   );
-  expect(f.composers.at(-1)?.configurations.b.message_source).toBe(
-    "repository",
-  );
+  expect(f.setDraft).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Cancel review" }));
-  await waitFor(() =>
-    expect(f.request).toHaveBeenCalledWith({
-      kind: "cancel_reviewed_operation",
-      id: "review",
-      operation: "bulk_commit",
-    }),
-  );
-  expect(
-    f.request.mock.calls.some(([r]) => r.kind === "execute_reviewed_operation"),
-  ).toBe(false);
 });
+
 it("includes staged content and exact path exclusions in the reviewed request", async () => {
   const entry = fixtureEntry("a", "alpha");
   entry.status!.changes.push({
@@ -372,6 +366,11 @@ it.each([false, true])(
       return data;
     });
     shared();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Review 2 repositories$/ }),
+      ).toBeEnabled(),
+    );
     review();
     await screen.findByRole("dialog", { name: "Review bulk commit" });
     expect(
@@ -394,7 +393,11 @@ it("shows structured Core content before enabling the exact execution action", a
   expect(
     within(dialog).getByRole("region", { name: "Reviewed repositories" }),
   ).toBeTruthy();
-  expect(within(dialog).getByText("Saved repository draft")).toBeTruthy();
+  expect(
+    within(dialog).getByText(
+      /Saved repository draft\s+Global\s+Shared message/,
+    ),
+  ).toBeTruthy();
   fireEvent.click(within(dialog).getByText("Exact technical review"));
   expect(within(dialog).getByText("Exact Core plan")).toBeVisible();
   fireEvent.click(
@@ -519,93 +522,29 @@ it("enforces the chooser limit and preserves readonly preparation", async () => 
   ).toBeDisabled();
 });
 
-it("applies the shared message to every selected repository without replacing saved drafts", async () => {
-  const f = setup();
-  shared("Shared subject for everyone");
-  expect(screen.getByText(/Separate repository messages: beta/)).toBeVisible();
+it("removes the shared overview from review when sharing is disabled", async () => {
+  const f = setup({ selected: ["b"] });
+  shared("Shared overview");
   fireEvent.click(
-    screen.getByRole("button", { name: "Apply shared message to all" }),
+    screen.getByRole("checkbox", { name: "Enable shared commit message" }),
   );
-  expect(f.setDraft).not.toHaveBeenCalled();
-  expect(
-    screen.getByText("2 of 2 selected repositories use the shared message."),
-  ).toBeVisible();
   review();
-  const dialog = await screen.findByRole("dialog", {
-    name: "Review bulk commit",
-  });
-  expect(
-    within(dialog).getAllByText("Shared subject for everyone"),
-  ).toHaveLength(2);
+  await screen.findByRole("dialog", { name: "Review bulk commit" });
   expect(f.request).toHaveBeenCalledWith(
     expect.objectContaining({
       kind: "review_batch",
-      selections: expect.arrayContaining([
-        expect.objectContaining({
-          worktree: "a",
-          message: "Shared subject for everyone",
-        }),
+      selections: [
         expect.objectContaining({
           worktree: "b",
-          message: "Shared subject for everyone",
+          message: "Saved repository draft",
         }),
-      ]),
+      ],
     }),
   );
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Cancel review" }),
-  );
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: "Choose repositories to commit" }),
-    ).toBeNull(),
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Customize message · beta" }),
-  );
-  expect(screen.getByLabelText("Repository message · beta")).toHaveValue(
-    "Saved repository draft",
-  );
+  expect(f.setDraft).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel review" }));
 });
-it.each([false, true])(
-  "shows a modal refresh indicator and clears it when refresh settles (failure: %s)",
-  async (failure) => {
-    let finish!: () => void;
-    let fail!: (error: Error) => void;
-    const onRefresh = vi.fn(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          finish = resolve;
-          fail = reject;
-        }),
-    );
-    setup({ onRefresh });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Refresh local status" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Refreshing local status",
-    });
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Refreshing…");
-    expect(
-      screen.getByRole("button", { name: "Refresh local status" }),
-    ).toBeDisabled();
-    await reactAct(async () => {
-      if (failure) fail(new Error("Local check failed"));
-      else finish();
-    });
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: "Refreshing local status" }),
-      ).toBeNull(),
-    );
-    expect(
-      screen.getByRole("button", { name: "Refresh local status" }),
-    ).toBeEnabled();
-    if (failure)
-      expect(screen.getByRole("alert")).toHaveTextContent("Local check failed");
-  },
-);
+
 it("keeps picker cards compact and opens Finder paths in preparation, review and results", async () => {
   const f = setup();
   fireEvent.click(
@@ -739,7 +678,7 @@ it("keeps repository selection inline and applies changes immediately", () => {
 });
 
 it("shows workspace health even with selected repositories and disables AI Assist until configured", async () => {
-  const f = setup();
+  setup();
   expect(
     screen.getByRole("status", { name: "Workspace commit status" }),
   ).toHaveClass("changed");
@@ -749,7 +688,7 @@ it("shows workspace health even with selected repositories and disables AI Assis
     }),
   ).toBeVisible();
   const buttons = screen.getAllByRole("button", { name: "AI Assist" });
-  expect(buttons).toHaveLength(2);
+  expect(buttons).toHaveLength(3);
   await waitFor(() =>
     expect(buttons.every((button) => button.hasAttribute("disabled"))).toBe(
       true,
@@ -764,90 +703,195 @@ it("shows workspace health even with selected repositories and disables AI Assis
       ),
     );
   }
-  expect(screen.getByLabelText("AI context repository")).toHaveValue("a");
-  fireEvent.change(screen.getByLabelText("AI context repository"), {
-    target: { value: "b" },
-  });
-  expect(f.request).toHaveBeenCalledWith({
-    kind: "effective_ai_settings",
-    workspace: "ws",
-    worktree: "b",
-  });
+  expect(screen.queryByLabelText("AI context repository")).toBeNull();
+  expect(
+    screen.getByText("Generate a local message for each selected repository."),
+  ).toBeVisible();
 });
 
-it("enables configured AI Assist and captures the included content without submitting a bulk commit", async () => {
-  const f = setup({ selected: ["a"], initialDrafts: {} });
-  const original = f.request.getMockImplementation()!;
-  f.request.mockImplementation(async (r) => {
-    if (r.kind === "effective_ai_settings")
-      return {
-        kind: "effective_ai_settings",
-        value: {
-          connection: {
-            id: "c",
-            revision: "r",
-            name: "Local",
-            provider: "compatible",
-            endpoint: "http://127.0.0.1:1/",
-            endpoint_approval: "",
-            timeout_ms: 3000,
+it.each([false, true])(
+  "generates local drafts with sharing enabled=%s without committing",
+  async (sharing) => {
+    const f = setup({ selected: ["a", "b"], initialDrafts: {} });
+    const original = f.request.getMockImplementation()!;
+    let active = "";
+    f.request.mockImplementation(async (r) => {
+      if (r.kind === "effective_ai_settings")
+        return {
+          kind: "effective_ai_settings",
+          value: {
+            connection: {
+              id: "c",
+              revision: "r",
+              name: "Local",
+              provider: "compatible",
+              endpoint: "http://127.0.0.1:1/",
+              endpoint_approval: "",
+              timeout_ms: 3000,
+            },
+            profile: {
+              id: "p",
+              revision: "r",
+              name: "Profile",
+              connection: "c",
+              model: "model",
+              system_message: "",
+              parameters: {},
+              template: "t",
+              context_bytes: 16384,
+            },
+            template: {
+              id: "t",
+              revision: "r",
+              name: "Plain",
+              examples: [],
+              rules: {
+                style: "plain",
+                subject_max_chars: 72,
+                allowed_types: [],
+                allow_scope: false,
+                forbid_trailing_period: false,
+                instructions: "",
+              },
+            },
+            instructions: [],
           },
-          profile: {
-            id: "p",
-            revision: "r",
-            name: "Profile",
-            connection: "c",
-            model: "model",
-            system_message: "",
-            parameters: {},
-            template: "t",
-            context_bytes: 16384,
-          },
-          template: {
-            id: "t",
-            revision: "r",
-            name: "Plain",
-            examples: [],
-            rules: {
-              style: "plain",
-              subject_max_chars: 72,
-              allowed_types: [],
-              allow_scope: false,
-              forbid_trailing_period: false,
-              instructions: "",
+        };
+      if (r.kind === "preview_ai_context")
+        return {
+          kind: "ai_context",
+          value: {
+            snapshot_fingerprint: "s",
+            generation: "g",
+            bundle: {
+              payload: "",
+              fingerprint: "c",
+              complete: true,
+              accounting: [],
+              warnings: [],
             },
           },
-          instructions: [],
-        },
-      };
-    if (r.kind === "preview_ai_context")
-      throw new Error("Capture boundary checked");
-    return original(r);
-  });
-  fireEvent.change(screen.getByLabelText("Content · alpha"), {
-    target: { value: "index_only" },
-  });
-  fireEvent(window, new Event("focus"));
-  const assist = screen.getByRole("button", { name: "AI Assist" });
-  await waitFor(() => expect(assist).toBeEnabled());
-  fireEvent.click(assist);
-  await screen.findByText("Capture boundary checked");
-  expect(f.request).toHaveBeenCalledWith(
-    expect.objectContaining({
-      kind: "preview_ai_context",
-      worktree: "a",
-      spec: expect.objectContaining({
-        selected: [{ path: file, source: "index" }],
-      }),
-    }),
-  );
-  expect(
-    f.request.mock.calls.some(
-      ([r]) =>
-        r.kind === "review_batch" || r.kind === "execute_reviewed_operation",
-    ),
-  ).toBe(false);
-});
+        };
+      if (
+        r.kind === "review_bulk_ai_messages" ||
+        r.kind === "review_ai_messages"
+      ) {
+        active = r.kind === "review_bulk_ai_messages" ? "global" : r.worktree;
+        return {
+          kind: "executed",
+          value: {
+            result: null,
+            ai_job_id: active,
+            ai_request_fingerprint: active,
+          },
+        };
+      }
+      if (r.kind === "ai_jobs")
+        return {
+          kind: "ai_jobs",
+          value: [
+            {
+              id: active,
+              phase: "complete",
+              review: {
+                fingerprint: active,
+                endpoint: "http://localhost/",
+                route: "/chat",
+                model: "test",
+                purpose: "assisted_messages",
+                request_bytes: 2,
+                authentication: "none",
+                unencrypted: true,
+              },
+              result: {
+                kind: "candidates",
+                value: {
+                  model: "test",
+                  elapsed_ms: 1,
+                  context_fingerprint: "c",
+                  snapshot_fingerprint: "s",
+                  context_complete: true,
+                  warnings: [],
+                  candidates: [
+                    {
+                      valid: true,
+                      validation_errors: [],
+                      unreported_chunks: [],
+                      candidate: {
+                        message: {
+                          subject: active + " subject",
+                          body: active === "b" ? "b body" : "",
+                        },
+                        rationale: "",
+                        summary: "",
+                        concerns: [],
+                        covered_chunks: [],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        };
+      return original(r);
+    });
+    if (sharing) shared("");
+    fireEvent.change(screen.getByLabelText("Content · alpha"), {
+      target: { value: "index_only" },
+    });
+    fireEvent(window, new Event("focus"));
+    const assist = screen.getAllByRole("button", { name: "AI Assist" })[0];
+    await waitFor(() => expect(assist).toBeEnabled());
+    fireEvent.click(assist);
+    const combined = (id: string) =>
+      `${id} subject\n\n${id === "b" ? "b body" : "Included files:\n- file.txt"}\n`;
+    await waitFor(() =>
+      expect(f.setDraft).toHaveBeenCalledWith("b", combined("b")),
+    );
+    expect(screen.getByLabelText("Shared commit message")).toHaveValue(
+      sharing
+        ? "global subject\n\nBulk commit covering 2 selected files across 2 repositories.\n"
+        : "",
+    );
+    expect(f.setDraft).toHaveBeenCalledWith("a", combined("a"));
+    expect(
+      f.request.mock.calls.flatMap(([r]) =>
+        r.kind === "review_ai_messages" ? [r.worktree] : [],
+      ),
+    ).toEqual(["a", "b"]);
+    expect(
+      f.request.mock.calls.some(([r]) => r.kind === "review_bulk_ai_messages"),
+    ).toBe(sharing);
+    expect(
+      f.request.mock.calls.some(
+        ([r]) =>
+          r.kind === "review_batch" || r.kind === "execute_reviewed_operation",
+      ),
+    ).toBe(false);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Review 2 repositories" }),
+      ).toBeEnabled(),
+    );
+    review();
+    await waitFor(() =>
+      expect(f.request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "review_batch",
+          selections: ["a", "b"].map((id) =>
+            expect.objectContaining({
+              worktree: id,
+              message: sharing
+                ? `${combined(id).trimEnd()}\n\nGlobal\nglobal subject\n\nBulk commit covering 2 selected files across 2 repositories.\n`
+                : combined(id).trimEnd(),
+            }),
+          ),
+        }),
+      ),
+    );
+  },
+);
 
 it("clears the entire inline selection across search filters", () => {
   const f = setup();
@@ -1048,3 +1092,30 @@ it.each([
     }
   },
 );
+
+it("starts sharing closed, disabled and empty", () => {
+  setup();
+  const details = document.querySelector(".bulk-shared-message")!;
+  expect(details).not.toHaveAttribute("open");
+  expect(screen.getByLabelText("Shared commit message")).toHaveValue("");
+  expect(screen.getByLabelText("Shared commit message")).toBeDisabled();
+  expect(document.querySelector(".bulk-ai-toolbar")).not.toBeNull();
+});
+
+it("excludes a legacy Global section while sharing is disabled", async () => {
+  const f = setup({
+    selected: ["b"],
+    initialDrafts: { b: "Local subject\n\nLocal body\n\nGlobal\nOld overview" },
+  });
+  review();
+  await screen.findByRole("dialog", { name: "Review bulk commit" });
+  expect(f.request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "review_batch",
+      selections: [
+        expect.objectContaining({ message: "Local subject\n\nLocal body" }),
+      ],
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel review" }));
+});

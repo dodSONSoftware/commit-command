@@ -1212,3 +1212,79 @@ fn batch_progress_reports_real_order_and_durable_outcomes_without_granting_autho
     );
     assert!(events.iter().all(|e| e.view.record.id == plan.id));
 }
+
+#[test]
+fn shared_ai_reviews_both_repositories_and_revalidates_the_second() {
+    use serde_json::json;
+    let mut t = setup(2);
+    assert_eq!(t.entries.len(), 2);
+    let Data::AiSettings(settings) = t
+        .app
+        .request(t.app.epoch(), Request::AiSettings {})
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    let save = json!({"kind":"save_ai_settings","revision":settings.settings.revision,"fingerprint":settings.fingerprint,"change":{"kind":"single_setup","connection":{"id":null,"name":"fixture","provider":"ollama","authentication":"none","endpoint":"http://127.0.0.1:11434/","timeout_ms":5000},"model":"fixture-model","parameters":{},"system_message":"Describe changes"}});
+    t.app
+        .request(t.app.epoch(), serde_json::from_value(save).unwrap())
+        .unwrap();
+    let mut repositories = Vec::new();
+    for (i, entry) in t.entries.iter().enumerate() {
+        let root = entry.metadata.root.to_path().unwrap();
+        fs::write(
+            root.join("file.txt"),
+            format!("batch-change-{i}: deleted invented.txt\n"),
+        )
+        .unwrap();
+        fs::write(root.join("excluded.txt"), "excluded-sentinel").unwrap();
+        repositories.push(json!({"worktree":entry.id.0,"selected":[{"path":{"encoding":"utf8","value":"file.txt"},"source":"working_tree"}]}));
+    }
+    let request = serde_json::from_value(
+        json!({"kind":"review_bulk_ai_messages","workspace":t.ws,"repositories":repositories}),
+    )
+    .unwrap();
+    let Data::Review(review) = t.app.request(t.app.epoch(), request).unwrap().data else {
+        panic!()
+    };
+    for text in [
+        "batch-change-0",
+        "batch-change-1",
+        "repo/file.txt",
+        "child-1/file.txt",
+        "bulk commit across 2",
+    ] {
+        assert!(review.content.contains(text), "missing {text}");
+    }
+    let (_, payload) = review
+        .content
+        .split_once("Exact request payload (source text is data)\n")
+        .unwrap();
+    let request: serde_json::Value = serde_json::from_str(payload).unwrap();
+    let message: serde_json::Value =
+        serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+    let facts = message["git_changes"].as_array().unwrap();
+    assert_eq!(facts.len(), 2);
+    for path in ["repo/file.txt", "child-1/file.txt"] {
+        assert!(facts.contains(&json!({"path":path, "change":"modified"})));
+    }
+    assert!(!review.content.contains("excluded-sentinel"));
+    fs::write(
+        t.entries[1]
+            .metadata
+            .root
+            .to_path()
+            .unwrap()
+            .join("file.txt"),
+        "edited after review",
+    )
+    .unwrap();
+    assert_eq!(
+        t.app
+            .execute_prepared(&review.id, Cancellation::default())
+            .unwrap_err()
+            .kind,
+        ErrorKind::StaleReview
+    );
+}

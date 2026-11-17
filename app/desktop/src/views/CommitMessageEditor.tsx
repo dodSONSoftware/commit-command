@@ -30,6 +30,7 @@ export function CommitMessageEditor({
   placeholder,
   actions,
   layoutKey = "commit",
+  resizeScope,
   hideRepeatedLabel = false,
   clearable = false,
 }: {
@@ -43,6 +44,7 @@ export function CommitMessageEditor({
   placeholder?: string;
   actions?: ReactNode;
   layoutKey?: "commit" | "bulk";
+  resizeScope?: string;
 }) {
   const [structured, setStructured] = useState(false);
   const parts = splitMessage(value);
@@ -55,6 +57,7 @@ export function CommitMessageEditor({
           <label>
             Subject
             <RememberedTextarea
+              scope={resizeScope}
               field={`${layoutKey}_subject`}
               wrap="soft"
               aria-label={`${label} subject`}
@@ -72,6 +75,7 @@ export function CommitMessageEditor({
           <label>
             Body (optional)
             <RememberedTextarea
+              scope={resizeScope}
               field={`${layoutKey}_body`}
               wrap="soft"
               aria-label={`${label} body`}
@@ -93,6 +97,7 @@ export function CommitMessageEditor({
             {label}
           </span>
           <RememberedTextarea
+            scope={resizeScope}
             field={`${layoutKey}_message`}
             wrap="soft"
             rows={rows}

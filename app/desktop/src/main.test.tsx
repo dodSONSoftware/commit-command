@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 
+vi.mock("./services/shine", () => ({}));
+
 vi.mock("./views/App", () => ({
   App: () => <main aria-label="Application shell">Commit Command</main>,
 }));

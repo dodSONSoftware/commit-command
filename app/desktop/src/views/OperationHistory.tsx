@@ -1,3 +1,4 @@
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { VersionActionRecord } from "./VersionActionRecord";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { publicationStatus } from "../services/publication";
@@ -57,6 +58,7 @@ export function OperationHistory({
   bridge,
   workspace,
   workspaceName,
+  headerDock,
   entries,
   busy,
   act,
@@ -67,6 +69,7 @@ export function OperationHistory({
   bridge: Bridge;
   workspace: string;
   workspaceName?: string;
+  headerDock?: HTMLElement | null;
   entries: StoredWorktree[];
   busy: boolean;
   act: (action: () => Promise<void>) => Promise<void>;
@@ -127,137 +130,140 @@ export function OperationHistory({
     });
   return (
     <section>
-      <header className="activity-header">
-        <div>
-          <h1>Operation results</h1>
-          {workspaceName && <strong>{workspaceName}</strong>}
-          <p className="muted">
-            Review recorded operations and their results across this workspace.
-          </p>
-        </div>
-        <button
-          disabled={busy}
-          onClick={() =>
+      <WorkspacePageHeader target={headerDock}>
+        <header className="activity-header">
+          <div>
+            <h1>Operation results</h1>
+            {workspaceName && <strong>{workspaceName}</strong>}
+            <p className="muted">
+              Review recorded operations and their results across this
+              workspace.
+            </p>
+          </div>
+          <button
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await load({ ...applied.current, offset: 0 });
+              })
+            }
+          >
+            Refresh
+          </button>
+        </header>
+        <form
+          className="activity-filters"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (busy || applying || !filtersPending) return;
+            const query: OperationAuditQuery = {
+              offset: 0,
+              operation_kind: kind,
+              result,
+              worktree: worktree || null,
+              since_ms: since ? Date.parse(`${since}T00:00:00Z`) : null,
+              until_ms: until ? Date.parse(`${until}T23:59:59.999Z`) : null,
+            };
+            setApplying(true);
             void act(async () => {
-              await load({ ...applied.current, offset: 0 });
-            })
-          }
-        >
-          Refresh
-        </button>
-      </header>
-      <form
-        className="activity-filters"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (busy || applying || !filtersPending) return;
-          const query: OperationAuditQuery = {
-            offset: 0,
-            operation_kind: kind,
-            result,
-            worktree: worktree || null,
-            since_ms: since ? Date.parse(`${since}T00:00:00Z`) : null,
-            until_ms: until ? Date.parse(`${until}T23:59:59.999Z`) : null,
-          };
-          setApplying(true);
-          void act(async () => {
-            try {
-              if (await load(query)) {
-                applied.current = query;
-                setAppliedFilters({ kind, result, worktree, since, until });
+              try {
+                if (await load(query)) {
+                  applied.current = query;
+                  setAppliedFilters({ kind, result, worktree, since, until });
+                }
+              } finally {
+                setApplying(false);
               }
-            } finally {
-              setApplying(false);
-            }
-          });
-        }}
-      >
-        <label>
-          Operation type
-          <select
-            aria-label="Audit operation type"
-            value={kind ?? ""}
-            onChange={(e) =>
-              setKind(kinds.find((kind) => kind === e.target.value) ?? null)
-            }
-          >
-            <option value="">All types</option>
-            {kinds.map((kind) => (
-              <option key={kind} value={kind}>
-                {operationName(kind)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Result
-          <select
-            aria-label="Audit result"
-            value={result ?? ""}
-            onChange={(e) =>
-              setResult(
-                results.find((result) => result === e.target.value) ?? null,
-              )
-            }
-          >
-            <option value="">All results</option>
-            {results.map((result) => (
-              <option key={result} value={result}>
-                {result.replaceAll("_", " ")}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Repository
-          <select
-            aria-label="Audit repository"
-            value={worktree}
-            onChange={(e) => setWorktree(e.target.value)}
-          >
-            <option value="">Entire workspace</option>
-            {entries.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {repoName(entry)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Since UTC
-          <input
-            aria-label="Audit since"
-            type="date"
-            value={since}
-            onChange={(e) => setSince(e.target.value)}
-          />
-        </label>
-        <label>
-          Until UTC
-          <input
-            aria-label="Audit until"
-            type="date"
-            value={until}
-            onChange={(e) => setUntil(e.target.value)}
-          />
-        </label>
-        <button
-          className={
-            filtersPending && !busy && !applying ? "action-shine" : undefined
-          }
-          disabled={busy || applying || !filtersPending}
+            });
+          }}
         >
-          Apply audit filters
-        </button>
-      </form>
-      <p className="operations-explanation">
-        Viewing results does not run operations or contact a server. Results
-        describe recorded outcomes. Interrupted reviews carry no authority.
-        Needs attention includes partial batches, unresolved publication,
-        reconciliation and post-processing failures; inspect exact details
-        below. Remote OIDs describe past server observations, not current
-        synchronization.
-      </p>
+          <label>
+            Operation type
+            <select
+              aria-label="Audit operation type"
+              value={kind ?? ""}
+              onChange={(e) =>
+                setKind(kinds.find((kind) => kind === e.target.value) ?? null)
+              }
+            >
+              <option value="">All types</option>
+              {kinds.map((kind) => (
+                <option key={kind} value={kind}>
+                  {operationName(kind)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Result
+            <select
+              aria-label="Audit result"
+              value={result ?? ""}
+              onChange={(e) =>
+                setResult(
+                  results.find((result) => result === e.target.value) ?? null,
+                )
+              }
+            >
+              <option value="">All results</option>
+              {results.map((result) => (
+                <option key={result} value={result}>
+                  {result.replaceAll("_", " ")}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Repository
+            <select
+              aria-label="Audit repository"
+              value={worktree}
+              onChange={(e) => setWorktree(e.target.value)}
+            >
+              <option value="">Entire workspace</option>
+              {entries.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {repoName(entry)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Since UTC
+            <input
+              aria-label="Audit since"
+              type="date"
+              value={since}
+              onChange={(e) => setSince(e.target.value)}
+            />
+          </label>
+          <label>
+            Until UTC
+            <input
+              aria-label="Audit until"
+              type="date"
+              value={until}
+              onChange={(e) => setUntil(e.target.value)}
+            />
+          </label>
+          <button
+            className={
+              filtersPending && !busy && !applying ? "action-shine" : undefined
+            }
+            disabled={busy || applying || !filtersPending}
+          >
+            Apply audit filters
+          </button>
+        </form>
+        <p className="operations-explanation">
+          Viewing results does not run operations or contact a server. Results
+          describe recorded outcomes. Interrupted reviews carry no authority.
+          Needs attention includes partial batches, unresolved publication,
+          reconciliation and post-processing failures; inspect exact details
+          below. Remote OIDs describe past server observations, not current
+          synchronization.
+        </p>
+      </WorkspacePageHeader>
       <div className="operations">
         {page?.items.length === 0 && (
           <p>No recorded operations match these filters.</p>

@@ -49,6 +49,11 @@ export type Request =
       worktree: string;
     }
   | {
+      kind: "review_bulk_ai_messages";
+      repositories: BulkAiInput[];
+      workspace: string;
+    }
+  | {
       context_fingerprint: string;
       instructions: string;
       kind: "review_ai_messages";
@@ -156,6 +161,7 @@ export type Request =
       kind: "authentication_choices";
     }
   | {
+      expected_target?: string | null;
       kind: "review_pull";
       workspace: string;
       worktree: string;
@@ -211,6 +217,11 @@ export type Request =
     }
   | {
       kind: "remotes";
+      workspace: string;
+      worktree: string;
+    }
+  | {
+      kind: "check_upstream";
       workspace: string;
       worktree: string;
     }
@@ -547,6 +558,7 @@ export type PreferenceChange =
       field: TextareaField;
       height: number;
       kind: "textarea_height";
+      scope?: string | null;
     }
   | {
       kind: "generation_timeout";
@@ -902,6 +914,10 @@ export interface AiRules {
   style: AiStyle;
   subject_max_chars: number;
 }
+export interface BulkAiInput {
+  selected: SelectedPath[];
+  worktree: string;
+}
 export interface Cursor {
   history: Cursor2;
   lanes: ObjectId[];
@@ -946,6 +962,7 @@ export interface BulkComposerState {
     [k: string]: BatchConfiguration;
   };
   message: string;
+  sharing_enabled?: boolean;
   version: number;
 }
 export interface BatchConfiguration {

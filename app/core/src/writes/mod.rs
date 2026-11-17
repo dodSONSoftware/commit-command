@@ -30,6 +30,7 @@ mod push_preview;
 mod push_publication;
 #[cfg(feature = "application-services")]
 mod remote;
+pub use remote::UpstreamComparison;
 mod store;
 mod temporary;
 mod transaction;

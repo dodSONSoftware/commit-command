@@ -1697,6 +1697,7 @@ fn bulk_composer_state_is_durable_workspace_scoped_and_does_not_change_git() {
     let (f, mut app, ws, wt) = setup();
     let before = tree_bytes(&f.repo);
     let state = BulkComposerState {
+        sharing_enabled: false,
         version: 1,
         message: "Shared subject\n\nExact body 🛰\n".into(),
         configurations: BTreeMap::from([(
@@ -1800,6 +1801,7 @@ fn invalid_bulk_preferences_do_not_replace_the_last_valid_draft() {
     let (f, mut app, ws, wt) = setup();
     let before = tree_bytes(&f.repo);
     let valid = BulkComposerState {
+        sharing_enabled: false,
         message: "Keep this draft".into(),
         ..BulkComposerState::default()
     };
@@ -1882,6 +1884,7 @@ fn final_presentation_snapshot_is_atomic_durable_and_never_grants_authority() {
         .drafts
         .insert(wt.clone(), "Latest individual draft\n\nExact body 🛰".into());
     let bulk = BulkComposerState {
+        sharing_enabled: false,
         message: "Latest bulk draft\n\nExact body".into(),
         ..BulkComposerState::default()
     };
@@ -3927,7 +3930,14 @@ fn ai_source_transfer_requires_exact_native_approval_and_returns_only_validated_
                     "Unsaved instructions marker"
                 );
             }
-            let response=if provider==Provider::Ollama {json!({"model":"fixture-model","done":true,"message":{"role":"assistant","content":candidates.to_string()}})}else{json!({"model":"fixture-model","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":candidates.to_string()}}]})}.to_string();
+            let content = if provider == Provider::Ollama && !editor {
+                assert_eq!(body["stream"], true);
+                assert!(body.get("format").is_none());
+                "fix: preserve selected changes".to_owned()
+            } else {
+                candidates.to_string()
+            };
+            let response=if provider==Provider::Ollama {json!({"model":"fixture-model","done":true,"message":{"role":"assistant","content":content}})}else{json!({"model":"fixture-model","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":content}}]})}.to_string();
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -3967,10 +3977,21 @@ fn ai_source_transfer_requires_exact_native_approval_and_returns_only_validated_
         assert_eq!(result[0]["result"]["kind"], "candidates");
         assert_eq!(result[0]["result"]["value"]["context_complete"], false);
         assert_eq!(result[0]["result"]["value"]["candidates"][0]["valid"], true);
-        assert_eq!(
-            result[0]["result"]["value"]["candidates"][1]["valid"],
-            false
-        );
+        let returned = &result[0]["result"]["value"]["candidates"];
+        if provider == Provider::Ollama && !editor {
+            assert_eq!(returned.as_array().unwrap().len(), 1);
+            assert_eq!(
+                returned[0]["candidate"]["message"]["subject"],
+                "fix: preserve selected changes"
+            );
+            assert_eq!(
+                returned[0]["candidate"]["message"]["body"],
+                "modified: file.txt"
+            );
+        } else {
+            assert_eq!(returned.as_array().unwrap().len(), 2);
+            assert_eq!(returned[1]["valid"], false);
+        }
         assert_eq!(before, tree_bytes(&f.repo));
         assert_eq!(
             gitfleet_core::ai::store::load(&f.root.join("state"))
@@ -4540,6 +4561,7 @@ fn app_preferences_load_before_workspace_sync_and_save_after_context_changes() {
         0,
         Request::SaveAppPreference {
             change: PreferenceChange::TextareaHeight {
+                scope: None,
                 field: TextareaField::CommitMessage,
                 height: 310,
             },
@@ -4570,6 +4592,19 @@ fn app_preferences_load_before_workspace_sync_and_save_after_context_changes() {
         .kind,
         ErrorKind::InvalidRequest
     );
+    for (scope, height) in [("ws/alpha", 180), ("ws/beta", 260), ("ws/shared", 220)] {
+        app.request(
+            0,
+            Request::SaveAppPreference {
+                change: PreferenceChange::TextareaHeight {
+                    scope: Some(scope.into()),
+                    field: TextareaField::BulkMessage,
+                    height,
+                },
+            },
+        )
+        .unwrap();
+    }
     drop(app);
     let mut reopened = Application::open(&f.root.join("state"), fixture_options(&f)).unwrap();
     let preferences = reopened.app_preferences().unwrap();
@@ -4577,6 +4612,18 @@ fn app_preferences_load_before_workspace_sync_and_save_after_context_changes() {
     assert_eq!(
         preferences.textarea_heights[&TextareaField::CommitMessage],
         310
+    );
+    assert_eq!(
+        preferences.scoped_textarea_heights["ws/alpha"][&TextareaField::BulkMessage],
+        180
+    );
+    assert_eq!(
+        preferences.scoped_textarea_heights["ws/beta"][&TextareaField::BulkMessage],
+        260
+    );
+    assert_eq!(
+        preferences.scoped_textarea_heights["ws/shared"][&TextareaField::BulkMessage],
+        220
     );
     assert_eq!(tree_bytes(&f.repo), before);
 }
@@ -4860,6 +4907,7 @@ fn review_pull(app: &mut Application, workspace: &str, worktree: &str) -> Review
         .request(
             app.epoch(),
             Request::ReviewPull {
+                expected_target: None,
                 workspace: workspace.into(),
                 worktree: worktree.into(),
             },
@@ -4926,6 +4974,7 @@ fn pull_refuses_dirty_diverged_and_changed_upstream_without_writing() {
         .request(
             app.epoch(),
             Request::ReviewPull {
+                expected_target: None,
                 workspace: ws.clone(),
                 worktree: wt.clone()
             }
@@ -4960,6 +5009,7 @@ fn pull_refuses_dirty_diverged_and_changed_upstream_without_writing() {
         .request(
             app.epoch(),
             Request::ReviewPull {
+                expected_target: None,
                 workspace: ws,
                 worktree: wt
             }
@@ -5035,6 +5085,7 @@ fn pull_restart_reconciles_without_replay_and_preserves_unresolved_changes() {
             .request(
                 app.epoch(),
                 Request::ReviewPull {
+                    expected_target: None,
                     workspace: ws.clone(),
                     worktree: wt.clone()
                 }

@@ -78,7 +78,9 @@ it("opens the branded About dialog, shows the local license and restores focus",
     within(dialog).queryByRole("textbox", { name: "MIT License" }),
   ).toBeNull();
   expect(
-    within(dialog).getByText("Local-first Git workspace manager for macOS."),
+    within(dialog).getByText(
+      "Manage multiple Git repositories in one workspace on macOS. Review changes, track repository activity and sync status, and prepare commits with optional AI assistance.",
+    ),
   ).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "OK" }));
   expect(screen.queryByRole("dialog")).toBeNull();

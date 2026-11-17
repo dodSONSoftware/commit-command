@@ -101,6 +101,115 @@ pub struct Bundle {
     pub complete: bool,
     pub warnings: Vec<String>,
 }
+impl Bundle {
+    pub(crate) fn git_changes(&self) -> Result<Vec<serde_json::Value>> {
+        // Derive the manifest only from screened metadata that survived the context budget.
+        let filtered: serde_json::Value = serde_json::from_str(&self.payload)?;
+        Ok(filtered["chunks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|chunk| chunk["kind"] == "selected_metadata")
+            .filter_map(|chunk| {
+                let metadata: serde_json::Value = serde_json::from_str(chunk["text"].as_str()?).ok()?;
+                Some(serde_json::json!({"path":chunk["origin"], "change":metadata["git_change"].as_str()?}))
+            })
+            .collect())
+    }
+    pub(crate) fn draft_subject(&self, generated: &str) -> Result<String> {
+        let payload: serde_json::Value = serde_json::from_str(&self.payload)?;
+        if payload["bulk"] != true {
+            return Ok(generated.into());
+        }
+        let mut groups = BTreeMap::<&str, BTreeSet<String>>::new();
+        for fact in self.git_changes()? {
+            let Some((repo, _)) = fact["path"].as_str().and_then(|p| p.split_once('/')) else {
+                continue;
+            };
+            let action = match fact["change"].as_str() {
+                Some("modified") => "modified files",
+                Some("added" | "untracked") => "new files",
+                Some("deleted") => "deleted files",
+                _ => continue,
+            };
+            groups.entry(action).or_default().insert(repo.to_owned());
+        }
+        let clauses = groups
+            .into_iter()
+            .map(|(kind, repos)| {
+                let names: Vec<_> = repos.into_iter().collect();
+                let names = match names.as_slice() {
+                    [one] => one.clone(),
+                    [others @ .., last] => format!("{} and {last}", others.join(", ")),
+                    [] => unreachable!(),
+                };
+                format!("{kind} in {names}")
+            })
+            .collect::<Vec<_>>();
+        Ok(if clauses.is_empty() {
+            generated.into()
+        } else {
+            format!("chore: {}", clauses.join("; "))
+        })
+    }
+    pub(crate) fn draft_body(&self, generated: &str) -> Result<String> {
+        let payload: serde_json::Value = serde_json::from_str(&self.payload)?;
+        if !generated.trim().is_empty() && payload["bulk"] != true {
+            return Ok(generated.into());
+        }
+        let mut groups = BTreeMap::<String, Vec<String>>::new();
+        for change in self.git_changes()? {
+            if let (Some(path), Some(status)) = (change["path"].as_str(), change["change"].as_str())
+            {
+                groups.entry(status.into()).or_default().push(path.into());
+            }
+        }
+        if payload["bulk"] == true {
+            // Keep thematic prose, but replace file inventories with a scope summary.
+            let names_file = groups.values().flatten().any(|path| {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                generated
+                    .split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')))
+                    .any(|word| word.trim_end_matches('.') == name)
+            });
+            let lists_files = generated.lines().any(|line| {
+                let line = line
+                    .trim_start_matches([' ', '-', '*'])
+                    .to_ascii_lowercase();
+                ["modified:", "added:", "untracked:", "deleted:", "renamed:"]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+            });
+            let unsupported_deletion = !groups.contains_key("deleted")
+                && generated.split_whitespace().any(|word| {
+                    matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "delete" | "deleted" | "deletes"
+                    )
+                });
+            if !generated.trim().is_empty() && !names_file && !lists_files && !unsupported_deletion
+            {
+                return Ok(generated.trim().into());
+            }
+            let count: usize = groups.values().map(Vec::len).sum();
+            return Ok(match count {
+                0 => "This batch groups the selected repository changes.".into(),
+                1 => "This batch includes one file change.".into(),
+                n => {
+                    format!("This batch groups {n} file changes across the selected repositories.")
+                }
+            });
+        }
+        if groups.is_empty() {
+            return Ok(generated.into());
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(status, paths)| format!("{status}: {}", paths.join(", ")))
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+}
 fn payload(chunks: &[Chunk]) -> Result<String> {
     Ok(serde_json::to_string(&Payload {
         version: 1,
@@ -355,6 +464,70 @@ mod tests {
             origin: name.into(),
             bytes: text.as_bytes().to_vec(),
         }
+    }
+    #[test]
+    fn bulk_subject_attributes_new_files_to_the_correct_repository() {
+        let files = [
+            ("alpha/a", "modified"),
+            ("beta/b", "modified"),
+            ("epsilon/c", "untracked"),
+            ("epsilon/d", "added"),
+        ];
+        let mut bundle = prepare(
+            files
+                .into_iter()
+                .map(|(path, change)| Fragment {
+                    kind: Kind::SelectedMetadata,
+                    origin: path.into(),
+                    bytes: serde_json::to_vec(&serde_json::json!({"git_change":change})).unwrap(),
+                })
+                .collect(),
+            &Policy::default(),
+        )
+        .unwrap();
+        let mut payload: serde_json::Value = serde_json::from_str(&bundle.payload).unwrap();
+        payload["bulk"] = true.into();
+        bundle.payload = payload.to_string();
+        assert_eq!(
+            bundle.draft_subject("add files everywhere").unwrap(),
+            "chore: modified files in alpha and beta; new files in epsilon"
+        );
+    }
+    #[test]
+    fn bulk_body_uses_only_verified_metadata() {
+        let mut bundle = prepare(
+            vec![
+                Fragment {
+                    kind: Kind::SelectedMetadata,
+                    origin: "a/doc.txt".into(),
+                    bytes: br#"{"git_change":"modified"}"#.to_vec(),
+                },
+                Fragment {
+                    kind: Kind::SelectedContent,
+                    origin: "a/doc.txt".into(),
+                    bytes: b"delete made-up.md".to_vec(),
+                },
+            ],
+            &Policy::default(),
+        )
+        .unwrap();
+        let mut payload: serde_json::Value = serde_json::from_str(&bundle.payload).unwrap();
+        payload["bulk"] = true.into();
+        bundle.payload = payload.to_string();
+        assert_eq!(
+            bundle.draft_body("deleted made-up.md").unwrap(),
+            "This batch includes one file change."
+        );
+        assert_eq!(
+            bundle.draft_body("modified: a/doc.txt").unwrap(),
+            "This batch includes one file change."
+        );
+        assert_eq!(
+            bundle
+                .draft_body("Refresh the workspace documentation.")
+                .unwrap(),
+            "Refresh the workspace documentation."
+        );
     }
     #[test]
     fn excluded_and_binary_content_never_enter_the_exact_payload() {

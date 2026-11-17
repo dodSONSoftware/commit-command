@@ -6,7 +6,9 @@ pub use audit::{
     OperationAuditRecord, OperationAuditResult,
 };
 mod bulk;
+mod bulk_ai;
 mod bulk_state;
+pub use bulk_ai::BulkAiInput;
 pub use bulk_state::{BatchConfiguration, BatchMessageSource, BulkComposerState};
 mod exploration;
 mod ignore;
@@ -95,6 +97,10 @@ pub enum Request {
         template: Box<crate::ai::template::Template>,
         instructions: Vec<String>,
     },
+    ReviewBulkAiMessages {
+        workspace: String,
+        repositories: Vec<BulkAiInput>,
+    },
     ReviewAiMessages {
         workspace: String,
         worktree: String,
@@ -177,6 +183,7 @@ pub enum Request {
     AuthenticationSettings {},
     AuthenticationChoices {},
     ReviewPull {
+        expected_target: Option<String>,
         workspace: String,
         worktree: String,
     },
@@ -221,6 +228,10 @@ pub enum Request {
         state: BulkComposerState,
     },
     Remotes {
+        workspace: String,
+        worktree: String,
+    },
+    CheckUpstream {
         workspace: String,
         worktree: String,
     },
@@ -508,6 +519,7 @@ pub enum Data {
     Audit(exploration::AuditPage),
     Batches(BatchPage),
     BulkComposer(BulkComposerState),
+    UpstreamComparison(crate::writes::UpstreamComparison),
     Remotes(crate::remote::Inspection),
     RemoteObservations(crate::remote::observation::ObservationPage),
     FetchCaptures(crate::remote::fetch::FetchCapturePage),
@@ -766,17 +778,17 @@ impl Application {
         Ok(entries)
     }
     fn review_ai_plan(&mut self, plan: crate::ai::provider::Plan) -> Result<review::ReviewDisplay> {
-        self.review_ai_source_plan(plan, None)
+        self.review_ai_source_plan(plan, vec![])
     }
     fn review_ai_source_plan(
         &mut self,
         plan: crate::ai::provider::Plan,
-        source: Option<Box<review::AiSourceBinding>>,
+        source: Vec<review::AiSourceBinding>,
     ) -> Result<review::ReviewDisplay> {
         let settings = crate::ai::store::load(self.writes.workspace.data_directory())?;
         if source
-            .as_ref()
-            .is_some_and(|source| source.settings_fingerprint != settings.fingerprint)
+            .iter()
+            .any(|source| source.settings_fingerprint != settings.fingerprint)
         {
             return Err(stale());
         }
@@ -1005,15 +1017,19 @@ impl Application {
                 )?;
                 Data::Review(self.review_ai_source_plan(
                     plan,
-                    Some(Box::new(review::AiSourceBinding {
+                    vec![review::AiSourceBinding {
                         settings_fingerprint: settings.fingerprint,
                         workspace,
                         worktree,
                         spec,
                         captured,
-                    })),
+                    }],
                 )?)
             }
+            Request::ReviewBulkAiMessages {
+                workspace,
+                repositories,
+            } => Data::Review(self.review_bulk_ai(workspace, repositories)?),
             Request::ReviewAiMessages {
                 workspace,
                 worktree,
@@ -1072,13 +1088,13 @@ impl Application {
                 )?;
                 Data::Review(self.review_ai_source_plan(
                     plan,
-                    Some(Box::new(review::AiSourceBinding {
+                    vec![review::AiSourceBinding {
                         settings_fingerprint: settings.fingerprint,
                         workspace,
                         worktree,
                         spec,
                         captured,
-                    })),
+                    }],
                 )?)
             }
             Request::PreviewAiContext {
@@ -1543,6 +1559,7 @@ impl Application {
                 Data::AuthenticationSettings(self.authentication_settings()?)
             }
             Request::ReviewPull {
+                expected_target,
                 workspace,
                 worktree,
             } => {
@@ -1550,10 +1567,28 @@ impl Application {
                 let id = self.active(&workspace)?;
                 self.abandon_review()?;
                 let plan = self.writes.propose_pull(&id, &entry)?;
+                if expected_target
+                    .as_ref()
+                    .is_some_and(|tip| tip != &plan.target)
+                {
+                    return Err(Error::with_kind(ErrorKind::StaleReview, "The fetched upstream differs from the reviewed commit. Download and import the branch in Remotes, then refresh Workspace Overview."));
+                }
                 Data::Review(self.set_review(review::Action::Pull(Box::new(plan)))?)
             }
             Request::ReviewAuthentication { change } => {
                 Data::Review(self.review_authentication(change)?)
+            }
+            Request::CheckUpstream {
+                workspace,
+                worktree,
+            } => {
+                let entry = self.entry(&workspace, &worktree)?;
+                let id = self.active(&workspace)?;
+                Data::UpstreamComparison(self.writes.check_upstream(
+                    &id,
+                    &entry,
+                    &self.read_options,
+                )?)
             }
             Request::ReviewRemoteObservation {
                 workspace,

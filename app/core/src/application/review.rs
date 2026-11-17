@@ -45,7 +45,7 @@ pub(super) enum Action {
         plan: Box<crate::ai::provider::Plan>,
         limits: crate::ai::jobs::Limits,
         settings_fingerprint: String,
-        source: Option<Box<AiSourceBinding>>,
+        source: Vec<AiSourceBinding>,
     },
     Version(Box<crate::actions::version::VersionPlan>),
     VersionRecovery(Box<crate::actions::version::VersionRecovery>),
@@ -447,7 +447,7 @@ impl Application {
                         "AI diagnostic cancelled",
                     ));
                 }
-                if let Some(source) = source {
+                for source in source {
                     let entry = self.entry(&source.workspace, &source.worktree)?;
                     let mut options = self.read_options.clone();
                     options.cancellation = cancellation.clone();

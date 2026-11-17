@@ -68,3 +68,35 @@ it("does not label an uninspected repository as having no remote", () => {
   render(<RepositoryRemoteStatus />);
   expect(screen.getByText("? Remote status unknown")).toBeVisible();
 });
+
+it.each([
+  [0, 1, "Review 1 incoming commit"],
+  [2, 0, "Review 2 outgoing commits"],
+  [2, 1, "Compare branches"],
+  [0, 0, "✓ Up to date"],
+] as const)(
+  "shows the checked branch review for %s/%s",
+  (ahead, behind, label) => {
+    render(
+      <RepositoryRemoteStatus
+        snapshot={{
+          ...snapshot,
+          upstreamChecked: 1,
+          incoming: ["abc1234 Update README"],
+          outgoing: [],
+          tracking: {
+            reference: "origin/main",
+            oid: null,
+            ahead,
+            behind,
+            comparison: "local_tracking_refs_only",
+            fetch_freshness: null,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText(label)).toBeVisible();
+    if (behind)
+      expect(screen.getByText("abc1234 Update README")).toBeInTheDocument();
+  },
+);

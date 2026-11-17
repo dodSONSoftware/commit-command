@@ -12,6 +12,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SettingsBridge } from "./services/bridge";
 import { AiSettings } from "./views/AiSettings";
 import "./styles/app.css";
+import "./services/shine";
 
 declare global {
   interface Window {

@@ -109,8 +109,8 @@ impl Rules {
             candidates: vec![Validated {
                 candidate: Candidate {
                     message: Message {
-                        subject: subject.trim().into(),
-                        body: body.trim().into(),
+                        subject: self.context.draft_subject(subject.trim())?,
+                        body: self.context.draft_body(body.trim())?,
                     },
                     rationale: String::new(),
                     summary: String::new(),
@@ -140,7 +140,9 @@ impl Rules {
         let expected = chunk_ids(&self.context)?;
         let mut distinct = BTreeSet::new();
         let mut candidates = Vec::new();
-        for candidate in reply.candidates {
+        for mut candidate in reply.candidates {
+            candidate.message.subject = self.context.draft_subject(&candidate.message.subject)?;
+            candidate.message.body = self.context.draft_body(&candidate.message.body)?;
             if candidate.rationale.trim().is_empty()
                 || candidate.summary.trim().is_empty()
                 || !safe(&candidate.rationale, 4096)

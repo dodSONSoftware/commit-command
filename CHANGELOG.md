@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 - 2026-11-16
+
+- Generate repository-specific AI commit drafts from included changes, with Git-derived path and operation metadata, nonempty body fallbacks, and optional shared overviews that omit file inventories.
+- Make shared commit messages collapsible, disabled and empty by default; keep AI Assist outside the shared editor and append enabled overviews only to repository message bodies.
+- Check configured upstreams on Workspace Overview refresh, show ahead/behind counts and incoming/outgoing commits, and offer separately reviewed fast-forward pulls bound to the observed target.
+- Keep workspace attention banners, page controls and Bulk Commit review actions in fixed layout regions while scrolling repository and result content.
+- Move historical repository records into roomier Workspace troubleshooting controls and add Finder access to unavailable repositories’ parent folders.
+- Compact Bulk Commit repository selection and draft cards, preserve independent editor sizes by workspace and repository, and keep Settings at its opening scale during application zoom changes.
+- Synchronize blue and yellow shine effects through one page-wide pulse with reduced-motion support; keep AI Assist controls unlit.
+- Refresh the application icon, header and About artwork, and replace the About tagline with a concise application description.
+- Extend regression coverage for shared-message generation, repository recovery, upstream review, editor sizing and synchronized shine; align existing UI tests with the updated workflows.
+- Advance VERSION, README release information and this changelog to 0.5.0, Brass Ferret; preserve component package versions.
+
 ## 0.4.0 - 2026-11-16
 
 - Share the selected Changes/History/Remotes view across repositories instead of restoring independent per-repository choices; migrate legacy state and preserve the shared choice across tab closure and workspace switching.

@@ -12,6 +12,7 @@ pub(super) struct FolderTarget {
 pub(super) enum RepositoryPathAction {
     Copy,
     Reveal,
+    OpenParent,
     Open,
 }
 
@@ -53,6 +54,20 @@ impl FolderTarget {
         core: &Application,
         action: RepositoryPathAction,
     ) -> Result<(), String> {
+        if let RepositoryPathAction::OpenParent = action {
+            let id = self.worktree.as_deref().ok_or("A worktree is required")?;
+            let root = core
+                .stored_worktree_path(&self.workspace, id)
+                .map_err(|e| e.to_string())?;
+            let parent = root.parent().ok_or("The worktree has no parent folder")?;
+            if !parent.is_dir() {
+                return Err(format!(
+                    "Parent folder is unavailable: {}",
+                    parent.display()
+                ));
+            }
+            return perform(parent, RepositoryPathAction::Open);
+        }
         let path = match (&action, self.worktree.as_deref()) {
             (RepositoryPathAction::Copy, Some(id)) => {
                 core.stored_worktree_path(&self.workspace, id)
@@ -90,6 +105,7 @@ fn perform(path: &std::path::Path, action: RepositoryPathAction) -> Result<(), S
                 Err("Could not copy repository path".into())
             }
         }
+        RepositoryPathAction::OpenParent => Err("Parent folder was not resolved".into()),
         RepositoryPathAction::Open | RepositoryPathAction::Reveal => {
             use objc2_app_kit::NSWorkspace;
             use objc2_foundation::NSURL;

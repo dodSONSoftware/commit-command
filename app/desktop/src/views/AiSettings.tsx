@@ -359,8 +359,9 @@ export function AiSettings({
                   </span>
                 </label>
                 <p id="scale-help">
-                  75%–200%, in steps of 5%. Scale application content, including
-                  settings. Saved for this app on this computer.
+                  75%–200%, in steps of 5%. The application updates immediately.
+                  Settings uses the new scale when reopened. Saved on this
+                  computer.
                 </p>
                 {scaleError && (
                   <p id="scale-error" className="error">

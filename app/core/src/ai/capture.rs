@@ -339,12 +339,20 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
                     value
                 }
             };
+            let present = !binding.starts_with("absent:");
+            let change = match (old.as_deref(), present) {
+                (None, true) if index.is_none() => "untracked",
+                (None, true) => "added",
+                (Some(_), false) => "deleted",
+                (Some(previous), true) if previous != bytes => "modified",
+                _ => "no content change",
+            };
             push(
                 &mut fragments,
                 Kind::SelectedMetadata,
                 path,
                 serde_json::to_vec(
-                    &serde_json::json!({"source":selection.source,"exists":!binding.starts_with("absent:"),"index_mode":index.as_ref().map(|(mode,_)|mode)}),
+                    &serde_json::json!({"source":selection.source,"exists":present,"git_change":change,"index_mode":index.as_ref().map(|(mode,_)|mode)}),
                 )?,
             )?;
             bindings.push(binding);

@@ -79,7 +79,9 @@ export function ApplicationBrand({ bridge }: { bridge: Bridge }) {
         </h2>
         <p className="about-version">version {version}</p>
         <p className="about-description">
-          Local-first Git workspace manager for macOS.
+          Manage multiple Git repositories in one workspace on macOS. Review
+          changes, track repository activity and sync status, and prepare
+          commits with optional AI assistance.
         </p>
         <dl className="about-details">
           <dt>Developer</dt>

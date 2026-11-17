@@ -97,18 +97,16 @@ it("navigates to virtualized commits with End and keeps keyboard focus on the se
     before: [oid],
     after: [parent],
   }));
-  const request = vi
-    .fn<Bridge["request"]>()
-    .mockResolvedValue({
-      kind: "graph",
-      value: {
-        rows,
-        references: [],
-        next: null,
-        shallow_boundaries: [],
-        generation: "g",
-      },
-    });
+  const request = vi.fn<Bridge["request"]>().mockResolvedValue({
+    kind: "graph",
+    value: {
+      rows,
+      references: [],
+      next: null,
+      shallow_boundaries: [],
+      generation: "g",
+    },
+  });
   const bridge: Bridge = {
     epoch: 1,
     request,

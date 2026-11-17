@@ -575,12 +575,14 @@ pub enum TextareaField {
 #[serde(default, deny_unknown_fields)]
 pub struct AppPreferences {
     pub textarea_heights: BTreeMap<TextareaField, u16>,
+    pub scoped_textarea_heights: BTreeMap<String, BTreeMap<TextareaField, u16>>,
     pub generation_timeout_seconds: u16,
 }
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
             textarea_heights: BTreeMap::new(),
+            scoped_textarea_heights: BTreeMap::new(),
             generation_timeout_seconds: 60,
         }
     }
@@ -588,8 +590,15 @@ impl Default for AppPreferences {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreferenceChange {
-    TextareaHeight { field: TextareaField, height: u16 },
-    GenerationTimeout { seconds: u16 },
+    TextareaHeight {
+        field: TextareaField,
+        height: u16,
+        #[serde(default)]
+        scope: Option<String>,
+    },
+    GenerationTimeout {
+        seconds: u16,
+    },
 }
 impl AppPreferences {
     fn validate(&self) -> Result<()> {
@@ -600,6 +609,16 @@ impl AppPreferences {
                 .any(|h| !(48..=4096).contains(h))
         {
             return Err(invalid("Invalid application preference value"));
+        }
+        if self.scoped_textarea_heights.len() > 4096
+            || self.scoped_textarea_heights.iter().any(|(scope, fields)| {
+                scope.is_empty()
+                    || scope.len() > 256
+                    || scope.contains('\0')
+                    || fields.values().any(|height| !(48..=4096).contains(height))
+            })
+        {
+            return Err(invalid("Invalid scoped textarea dimensions"));
         }
         Ok(())
     }
@@ -626,8 +645,20 @@ impl Application {
     pub fn save_app_preference(&mut self, change: PreferenceChange) -> Result<AppPreferences> {
         let mut preferences = self.app_preferences()?;
         match change {
-            PreferenceChange::TextareaHeight { field, height } => {
-                preferences.textarea_heights.insert(field, height);
+            PreferenceChange::TextareaHeight {
+                field,
+                height,
+                scope,
+            } => {
+                if let Some(scope) = scope {
+                    preferences
+                        .scoped_textarea_heights
+                        .entry(scope)
+                        .or_default()
+                        .insert(field, height);
+                } else {
+                    preferences.textarea_heights.insert(field, height);
+                }
             }
             PreferenceChange::GenerationTimeout { seconds } => {
                 preferences.generation_timeout_seconds = seconds

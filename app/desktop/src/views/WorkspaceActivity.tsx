@@ -1,3 +1,4 @@
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { RefreshingOverlay } from "./RefreshingOverlay";
 import { useEffect, useId, useMemo, useState } from "react";
 import { value, type Bridge, type Payload } from "../services/bridge";
@@ -54,6 +55,7 @@ export function WorkspaceActivity({
   bridge,
   workspace,
   workspaceName,
+  headerDock,
   entries,
   act,
   openCommit,
@@ -65,6 +67,7 @@ export function WorkspaceActivity({
   bridge: Bridge;
   workspace: string;
   workspaceName?: string;
+  headerDock?: HTMLElement | null;
   entries: StoredWorktree[];
   act: (action: () => Promise<void>) => Promise<void>;
   openCommit: (worktree: string, oid: string) => void;
@@ -311,247 +314,254 @@ export function WorkspaceActivity({
   return (
     <section className="workspace-activity">
       <RefreshingOverlay open={loading} label="Refreshing workspace activity" />
-      <header className="activity-header">
-        <div>
-          <h1>Workspace Activity</h1>
-          {workspaceName && <strong>{workspaceName}</strong>}
-          <p className="muted">Explore commits across this workspace.</p>
-        </div>
-        <button disabled={loading} onClick={restart}>
-          Refresh activity
-        </button>
-      </header>
-      <details className="activity-explanation">
-        <summary>About activity and coverage</summary>
-        <p>
-          Commits are read locally across local branches unless a branch or tag
-          filter is applied. Dates use commit time in UTC. Linked worktrees
-          share one repository identity, so the same commit is counted once per
-          repository. Repository groups do not represent branch ancestry.
-          Refresh activity does not contact a remote server.
-        </p>
-      </details>
-      <form
-        className="activity-filter-panel"
-        onSubmit={(e) => {
-          e.preventDefault();
-          apply();
-        }}
-      >
-        <div className="activity-filters">
-          <label>
-            Repository
-            <select
-              aria-label="Activity repository"
-              value={worktree}
-              onChange={(e) => {
-                setWorktree(e.target.value);
-                setReference("");
-                setReferenceError("");
-                setReferences(null);
-              }}
-            >
-              <option value="">Entire workspace</option>
-              {worktree && !entries.some((e) => e.id === worktree) && (
-                <option value={worktree}>
-                  Unavailable repository · {worktree}
-                </option>
-              )}
-              {entries.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {repoName(e)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Period
-            <select
-              aria-label="Activity period"
-              value={period}
-              onChange={(e) => {
-                const next = e.target.value as Period;
-                if (next === "custom" && !startDate && !endDate) {
-                  const current = activityPeriodRange(
-                    period,
-                    startDate,
-                    endDate,
-                    new Date(),
-                  );
-                  setStartDate(current.days[0]);
-                  setEndDate(current.days.at(-1)!);
-                }
-                setPeriod(next);
-              }}
-            >
-              <option value="today">Today</option>
-              <option value="week">Last 7 days</option>
-              <option value="month">Last 30 days</option>
-              <option value="year">Last 12 months</option>
-              <option value="custom">Custom dates</option>
-            </select>
-          </label>
-          {period === "custom" && (
-            <fieldset className="activity-custom-dates">
-              <legend>Custom dates · UTC</legend>
-              <label>
-                Start date
-                <DatePicker
-                  label="Activity start date"
-                  min="1970-01-01"
-                  value={startDate}
-                  onChange={setStartDate}
-                  invalid={!!validation.dates}
-                  describedBy={`${helpId}-dates`}
-                />
-              </label>
-              <label>
-                End date
-                <DatePicker
-                  label="Activity end date"
-                  min="1970-01-01"
-                  value={endDate}
-                  onChange={setEndDate}
-                  invalid={!!validation.dates}
-                  describedBy={`${helpId}-dates`}
-                />
-              </label>
-              <p id={`${helpId}-dates`}>
-                {validation.dates ||
-                  "YYYY-MM-DD · UTC. Both dates are included. Choose up to 400 days."}
-              </p>
-              {validation.dates && (
-                <span role="alert" className="sr-only">
-                  {validation.dates}
-                </span>
-              )}
-            </fieldset>
-          )}
-        </div>
-        <details
-          open={more}
-          onToggle={(e) => setMore(e.currentTarget.open)}
-          className="activity-more-filters"
+      <WorkspacePageHeader target={headerDock} className="workspace-activity">
+        <header className="activity-header">
+          <div>
+            <h1>Workspace Activity</h1>
+            {workspaceName && <strong>{workspaceName}</strong>}
+            <p className="muted">Explore commits across this workspace.</p>
+          </div>
+          <button disabled={loading} onClick={restart}>
+            Refresh activity
+          </button>
+        </header>
+        <details className="activity-explanation">
+          <summary>About activity and coverage</summary>
+          <p>
+            Commits are read locally across local branches unless a branch or
+            tag filter is applied. Dates use commit time in UTC. Linked
+            worktrees share one repository identity, so the same commit is
+            counted once per repository. Repository groups do not represent
+            branch ancestry. Refresh activity does not contact a remote server.
+          </p>
+        </details>
+        <form
+          className="activity-filter-panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            apply();
+          }}
         >
-          <summary>
-            More filters{filter.author || filter.reference ? " · Active" : ""}
-          </summary>
           <div className="activity-filters">
             <label>
-              Author
-              <input
-                aria-label="Activity author"
-                placeholder="Name or email contains…"
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-              />
-            </label>
-            <label>
-              Branch or tag
-              {worktree ? (
-                <select
-                  aria-label="Activity reference"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                >
-                  <option value="">All local branches</option>
-                  {reference &&
-                    !references?.items.some((r) => r.name === reference) && (
-                      <option value={reference}>
-                        {reference} · saved reference
-                      </option>
-                    )}
-                  {refsReady &&
-                    references.items.map((r) => (
-                      <option key={r.name} value={r.name}>
-                        {r.name.startsWith("refs/heads/")
-                          ? `Branch · ${r.name.slice(11)}`
-                          : r.name.startsWith("refs/tags/")
-                            ? `Tag · ${r.name.slice(10)}`
-                            : `Cached remote · ${r.name.replace(/^refs\/remotes\//, "")}`}
-                      </option>
-                    ))}
-                </select>
-              ) : (
-                <input
-                  aria-label="Activity reference"
-                  value={reference}
-                  placeholder="All local branches"
-                  onChange={(e) => setReference(e.target.value)}
-                  aria-describedby={`${helpId}-reference`}
-                  aria-invalid={!!validation.reference}
-                />
-              )}
-            </label>
-          </div>
-          <p id={`${helpId}-reference`} className="muted">
-            {worktree
-              ? "Choose a locally recorded branch or tag."
-              : "Optional exact full reference, for example refs/heads/main. Applied to each repository; repositories without that reference report incomplete coverage."}
-          </p>
-          {worktree && !refsReady && !referenceError && (
-            <p role="status">Loading branches and tags…</p>
-          )}
-          {referenceError && (
-            <p role="alert">
-              Could not load branches and tags.{" "}
-              <button
-                type="button"
-                onClick={() => {
+              Repository
+              <select
+                aria-label="Activity repository"
+                value={worktree}
+                onChange={(e) => {
+                  setWorktree(e.target.value);
+                  setReference("");
                   setReferenceError("");
-                  setReferenceRevision((r) => r + 1);
+                  setReferences(null);
                 }}
               >
-                Retry branches and tags
-              </button>
+                <option value="">Entire workspace</option>
+                {worktree && !entries.some((e) => e.id === worktree) && (
+                  <option value={worktree}>
+                    Unavailable repository · {worktree}
+                  </option>
+                )}
+                {entries.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {repoName(e)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Period
+              <select
+                aria-label="Activity period"
+                value={period}
+                onChange={(e) => {
+                  const next = e.target.value as Period;
+                  if (next === "custom" && !startDate && !endDate) {
+                    const current = activityPeriodRange(
+                      period,
+                      startDate,
+                      endDate,
+                      new Date(),
+                    );
+                    setStartDate(current.days[0]);
+                    setEndDate(current.days.at(-1)!);
+                  }
+                  setPeriod(next);
+                }}
+              >
+                <option value="today">Today</option>
+                <option value="week">Last 7 days</option>
+                <option value="month">Last 30 days</option>
+                <option value="year">Last 12 months</option>
+                <option value="custom">Custom dates</option>
+              </select>
+            </label>
+            {period === "custom" && (
+              <fieldset className="activity-custom-dates">
+                <legend>Custom dates · UTC</legend>
+                <label>
+                  Start date
+                  <DatePicker
+                    label="Activity start date"
+                    min="1970-01-01"
+                    value={startDate}
+                    onChange={setStartDate}
+                    invalid={!!validation.dates}
+                    describedBy={`${helpId}-dates`}
+                  />
+                </label>
+                <label>
+                  End date
+                  <DatePicker
+                    label="Activity end date"
+                    min="1970-01-01"
+                    value={endDate}
+                    onChange={setEndDate}
+                    invalid={!!validation.dates}
+                    describedBy={`${helpId}-dates`}
+                  />
+                </label>
+                <p id={`${helpId}-dates`}>
+                  {validation.dates ||
+                    "YYYY-MM-DD · UTC. Both dates are included. Choose up to 400 days."}
+                </p>
+                {validation.dates && (
+                  <span role="alert" className="sr-only">
+                    {validation.dates}
+                  </span>
+                )}
+              </fieldset>
+            )}
+          </div>
+          <details
+            open={more}
+            onToggle={(e) => setMore(e.currentTarget.open)}
+            className="activity-more-filters"
+          >
+            <summary>
+              More filters{filter.author || filter.reference ? " · Active" : ""}
+            </summary>
+            <div className="activity-filters">
+              <label>
+                Author
+                <input
+                  aria-label="Activity author"
+                  placeholder="Name or email contains…"
+                  value={author}
+                  onChange={(e) => setAuthor(e.target.value)}
+                />
+              </label>
+              <label>
+                Branch or tag
+                {worktree ? (
+                  <select
+                    aria-label="Activity reference"
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value)}
+                  >
+                    <option value="">All local branches</option>
+                    {reference &&
+                      !references?.items.some((r) => r.name === reference) && (
+                        <option value={reference}>
+                          {reference} · saved reference
+                        </option>
+                      )}
+                    {refsReady &&
+                      references.items.map((r) => (
+                        <option key={r.name} value={r.name}>
+                          {r.name.startsWith("refs/heads/")
+                            ? `Branch · ${r.name.slice(11)}`
+                            : r.name.startsWith("refs/tags/")
+                              ? `Tag · ${r.name.slice(10)}`
+                              : `Cached remote · ${r.name.replace(/^refs\/remotes\//, "")}`}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <input
+                    aria-label="Activity reference"
+                    value={reference}
+                    placeholder="All local branches"
+                    onChange={(e) => setReference(e.target.value)}
+                    aria-describedby={`${helpId}-reference`}
+                    aria-invalid={!!validation.reference}
+                  />
+                )}
+              </label>
+            </div>
+            <p id={`${helpId}-reference`} className="muted">
+              {worktree
+                ? "Choose a locally recorded branch or tag."
+                : "Optional exact full reference, for example refs/heads/main. Applied to each repository; repositories without that reference report incomplete coverage."}
             </p>
-          )}
-          {validation.reference && <p role="alert">{validation.reference}</p>}
-        </details>
-        <div className="activity-filter-actions">
-          <button
-            className={pending ? "filters-pending" : undefined}
-            disabled={loading}
-          >
-            Apply filters
-          </button>
-          <button type="button" disabled={loading} onClick={() => apply(true)}>
-            Reset filters
-          </button>
-          {pending && (
-            <span role="status">Filter changes have not been applied.</span>
-          )}
-        </div>
-      </form>
-      <nav className="activity-view-switch" aria-label="Activity view">
-        {(
-          [
-            ["timeline", "Timeline"],
-            ["lanes", "By repository"],
-            ["heatmap", "Calendar"],
-          ] as const
-        ).map(([view, label]) => (
-          <button
-            key={view}
-            aria-pressed={mode === view}
-            onClick={() => {
-              setMode(view);
-              remember(filter, view);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-      <p className="activity-applied-scope">
-        {friendlyDate(range.days[0])}
-        {range.days.length > 1
-          ? ` – ${friendlyDate(range.days.at(-1)!)}`
-          : ""}{" "}
-        · UTC · {filter.worktree ? name(filter.worktree) : "Entire workspace"} ·{" "}
-        {filter.author ? `Author contains “${filter.author}”` : "All authors"} ·{" "}
-        {filter.reference || "All local branches"}
-      </p>
+            {worktree && !refsReady && !referenceError && (
+              <p role="status">Loading branches and tags…</p>
+            )}
+            {referenceError && (
+              <p role="alert">
+                Could not load branches and tags.{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReferenceError("");
+                    setReferenceRevision((r) => r + 1);
+                  }}
+                >
+                  Retry branches and tags
+                </button>
+              </p>
+            )}
+            {validation.reference && <p role="alert">{validation.reference}</p>}
+          </details>
+          <div className="activity-filter-actions">
+            <button
+              className={pending ? "filters-pending" : undefined}
+              disabled={loading}
+            >
+              Apply filters
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => apply(true)}
+            >
+              Reset filters
+            </button>
+            {pending && (
+              <span role="status">Filter changes have not been applied.</span>
+            )}
+          </div>
+        </form>
+        <nav className="activity-view-switch" aria-label="Activity view">
+          {(
+            [
+              ["timeline", "Timeline"],
+              ["lanes", "By repository"],
+              ["heatmap", "Calendar"],
+            ] as const
+          ).map(([view, label]) => (
+            <button
+              key={view}
+              aria-pressed={mode === view}
+              onClick={() => {
+                setMode(view);
+                remember(filter, view);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <p className="activity-applied-scope">
+          {friendlyDate(range.days[0])}
+          {range.days.length > 1
+            ? ` – ${friendlyDate(range.days.at(-1)!)}`
+            : ""}{" "}
+          · UTC · {filter.worktree ? name(filter.worktree) : "Entire workspace"}{" "}
+          ·{" "}
+          {filter.author ? `Author contains “${filter.author}”` : "All authors"}{" "}
+          · {filter.reference || "All local branches"}
+        </p>
+      </WorkspacePageHeader>
       {loading ? (
         <p aria-hidden="true">Loading activity…</p>
       ) : error ? (
@@ -562,69 +572,78 @@ export function WorkspaceActivity({
       ) : (
         report && (
           <>
-            <p role="status" className="activity-result-summary">
-              {complete ? "" : "Partial activity · At least "}
-              {items.length} {items.length === 1 ? "commit" : "commits"} ·{" "}
-              {new Set(items.map((i) => i.repository)).size}{" "}
-              {new Set(items.map((i) => i.repository)).size === 1
-                ? "repository"
-                : "repositories"}
-              {!complete && " · Unchecked days are not confirmed zero."}
-            </p>
-            {!complete && (
-              <details className="activity-coverage">
-                <summary>Activity coverage details</summary>
-                <p>
-                  Query limits, shallow history, or unavailable repositories can
-                  limit the results.
-                </p>
-                {report.issues.map((issue, i) => (
-                  <p key={i}>{issue.message}</p>
-                ))}
-              </details>
-            )}
+            <WorkspacePageHeader
+              target={headerDock}
+              className="workspace-activity"
+            >
+              <p role="status" className="activity-result-summary">
+                {complete ? "" : "Partial activity · At least "}
+                {items.length} {items.length === 1 ? "commit" : "commits"} ·{" "}
+                {new Set(items.map((i) => i.repository)).size}{" "}
+                {new Set(items.map((i) => i.repository)).size === 1
+                  ? "repository"
+                  : "repositories"}
+                {!complete && " · Unchecked days are not confirmed zero."}
+              </p>
+              {!complete && (
+                <details className="activity-coverage">
+                  <summary>Activity coverage details</summary>
+                  <p>
+                    Query limits, shallow history, or unavailable repositories
+                    can limit the results.
+                  </p>
+                  {report.issues.map((issue, i) => (
+                    <p key={i}>{issue.message}</p>
+                  ))}
+                </details>
+              )}
+            </WorkspacePageHeader>
             {mode === "heatmap" ? (
               <>
-                <ActivityCalendar
-                  days={range.days}
-                  report={report}
-                  hideZeroDays={hideZeroDays}
-                  onHideZeroDays={onHideZeroDays}
-                  selectedDay={selectedDay}
-                  onSelectedDay={(day) => {
-                    setSelectedDay(day);
-                    remember(filter, mode, day);
-                  }}
-                  onOpenDay={(day) => {
-                    setSelectedDay(day);
-                    remember(filter, mode, day);
-                  }}
+                <WorkspacePageHeader
+                  target={headerDock}
+                  className="workspace-activity"
                 >
-                  {selectedDay && range.days.includes(selectedDay) && (
-                    <section className="activity-selected-day">
-                      <div className="section-title">
-                        <h2>Commits on {friendlyDate(selectedDay)}</h2>
-                        <button
-                          onClick={() => {
-                            setSelectedDay("");
-                            remember(filter, mode, "");
-                          }}
-                        >
-                          Clear selected day
-                        </button>
-                      </div>
-                      {selectedItems.length ? (
-                        selectedItems.map(renderCommit)
-                      ) : (
-                        <p>
-                          {complete
-                            ? "No commits on this day match the filters."
-                            : "No commits observed on this day. Coverage is incomplete."}
-                        </p>
-                      )}
-                    </section>
-                  )}
-                </ActivityCalendar>
+                  <ActivityCalendar
+                    days={range.days}
+                    report={report}
+                    hideZeroDays={hideZeroDays}
+                    onHideZeroDays={onHideZeroDays}
+                    selectedDay={selectedDay}
+                    onSelectedDay={(day) => {
+                      setSelectedDay(day);
+                      remember(filter, mode, day);
+                    }}
+                    onOpenDay={(day) => {
+                      setSelectedDay(day);
+                      remember(filter, mode, day);
+                    }}
+                  ></ActivityCalendar>
+                </WorkspacePageHeader>
+                {selectedDay && range.days.includes(selectedDay) && (
+                  <section className="activity-selected-day">
+                    <div className="section-title">
+                      <h2>Commits on {friendlyDate(selectedDay)}</h2>
+                      <button
+                        onClick={() => {
+                          setSelectedDay("");
+                          remember(filter, mode, "");
+                        }}
+                      >
+                        Clear selected day
+                      </button>
+                    </div>
+                    {selectedItems.length ? (
+                      selectedItems.map(renderCommit)
+                    ) : (
+                      <p>
+                        {complete
+                          ? "No commits on this day match the filters."
+                          : "No commits observed on this day. Coverage is incomplete."}
+                      </p>
+                    )}
+                  </section>
+                )}
               </>
             ) : items.length ? (
               mode === "timeline" ? (

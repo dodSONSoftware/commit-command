@@ -2,59 +2,84 @@ import type { StoredWorktree } from "../services/response.generated";
 import { pathText } from "../stores/model";
 
 export function RepositoryIdentityRecovery({
+  mode = "all",
   entries,
   drafts,
   busy,
+  onOpenParent,
   onRescan,
   onOpen,
 }: {
+  mode?: "all" | "attention" | "history";
   entries: StoredWorktree[];
   drafts: { [id: string]: string };
   busy: boolean;
+  onOpenParent: (entry: StoredWorktree) => void;
   onRescan: () => Promise<void>;
   onOpen: (entry: StoredWorktree) => void;
 }) {
-  const historical = entries.filter((e) => e.superseded_by);
+  const historical =
+    mode === "attention" ? [] : entries.filter((e) => e.superseded_by);
   const unresolved = entries.filter(
-    (e) => !e.superseded_by && e.availability !== "available",
+    (e) =>
+      mode !== "history" && !e.superseded_by && e.availability !== "available",
   );
   if (!historical.length && !unresolved.length) return null;
   return (
     <section
-      className="identity-recovery"
+      className={
+        unresolved.length
+          ? "identity-recovery needs-attention"
+          : `identity-recovery${mode === "history" ? " repository-history" : ""}`
+      }
       aria-label="Repository identity recovery"
     >
-      <h2>Repository identity recovery</h2>
-      <p>
-        A repository may have been replaced, moved, or become inaccessible.
-        Rescan locally to review what is present. Git files are never changed by
-        recovery.
-      </p>
-      <button disabled={busy} onClick={() => void onRescan()}>
-        Rescan and review
-      </button>
-      {unresolved.length > 0 && (
+      {unresolved.length === 0 ? (
+        mode !== "history" && (
+          <div>
+            <h2>Repository history · No action needed</h2>
+            <p>Previous repository records are available for reference.</p>
+          </div>
+        )
+      ) : (
         <div>
-          <h3>Needs inspection · {unresolved.length}</h3>
+          <h2>
+            {unresolved.length === 1
+              ? "1 repository location needs attention"
+              : `${unresolved.length} repository locations need attention`}
+          </h2>
           <p>
-            These locations remain unresolved. A failed or incomplete scan does
-            not establish a replacement. Check the path, mounted volume and
-            access, then rescan.
+            Check that the listed folders exist and are accessible, then rescan.
+            The scan leaves your Git files unchanged.
           </p>
           <ul>
             {unresolved.map((e) => (
               <li key={e.id}>
-                {pathText(e.metadata.root)} —{" "}
-                {e.issue?.message ?? e.availability}
+                <button
+                  type="button"
+                  className="repository-folder-link path"
+                  title="Open parent folder in Finder"
+                  aria-label={`Open parent folder in Finder for ${pathText(e.metadata.root)}`}
+                  onClick={() => onOpenParent(e)}
+                >
+                  {pathText(e.metadata.root)}
+                </button>{" "}
+                — {e.issue?.message ?? e.availability}
               </li>
             ))}
           </ul>
+          <button disabled={busy} onClick={() => void onRescan()}>
+            Rescan and review
+          </button>
         </div>
       )}
       {historical.length > 0 && (
         <details>
           <summary>
-            Historical repository identities · {historical.length}
+            {mode === "history"
+              ? "Repository history"
+              : "Historical repository identities"}{" "}
+            · {historical.length}
           </summary>
           <p>
             Rescan inspected a different identity at the same path. Historical

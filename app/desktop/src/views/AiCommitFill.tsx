@@ -1,3 +1,4 @@
+import { pathText } from "../stores/model";
 import { WorkingStatus } from "./WorkingStatus";
 import { useEffect, useRef, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
@@ -9,9 +10,13 @@ export function AiCommitFill({
   workspace,
   worktree,
   selected,
+  repositories,
+  includeGlobal = true,
   busy,
   onUse,
   beginUpdate,
+  beginBatch,
+  onGeneratingChange,
   buttonLabel = "Generate message",
 }: {
   buttonLabel?: string;
@@ -19,14 +24,23 @@ export function AiCommitFill({
   workspace: string;
   worktree: string;
   selected: AiCaptureSpec["selected"];
+  includeGlobal?: boolean;
+  repositories?: { worktree: string; selected: AiCaptureSpec["selected"] }[];
   busy: boolean;
   onUse: (message: string) => void;
+  onGeneratingChange?: (active: boolean) => void;
+  beginBatch?: () => (global: string, locals: Map<string, string>) => boolean;
   beginUpdate?: () => (message: string) => boolean;
 }) {
   const [unavailable, setUnavailable] = useState<string | null>(
     "Checking AI configuration…",
   );
   const [generating, setGenerating] = useState(false);
+  useEffect(() => {
+    if (!generating || !onGeneratingChange) return;
+    onGeneratingChange(true);
+    return () => onGeneratingChange(false);
+  }, [generating, onGeneratingChange]);
   const [cancelling, setCancelling] = useState(false);
   const cancelRequested = useRef(false);
   const [progress, setProgress] = useState("");
@@ -106,7 +120,14 @@ export function AiCommitFill({
     setGenerating(true);
     setProgress("Checking AI settings…");
     setError("");
-    try {
+    const finishBatch = beginBatch?.();
+    let phase = "";
+    const report = (text: string) => setProgress(phase + text);
+    async function generateOne(
+      worktree: string,
+      selected: AiCaptureSpec["selected"],
+      bulk: boolean,
+    ) {
       const settings = value(
         await bridge.request({
           kind: "effective_ai_settings",
@@ -117,7 +138,7 @@ export function AiCommitFill({
       );
       if (current !== sequence.current || cancelRequested.current) return;
       if (settings.connection.provider === "ollama") {
-        setProgress("Loading model…");
+        report("Loading model…");
         const loading = value(
           await bridge.request({
             kind: "review_ai_model_load",
@@ -187,32 +208,47 @@ export function AiCommitFill({
           excluded_patterns: [],
         },
       };
-      setProgress("Reading selected changes…");
-      const captured = value(
-        await bridge.request({
-          kind: "preview_ai_context",
-          workspace,
-          worktree,
-          spec,
-        }),
-        "ai_context",
-      );
-      if (current !== sequence.current || cancelRequested.current) return;
-      setProgress("Starting message generation…");
-      const execution = value(
-        await bridge.request({
-          kind: "review_ai_messages",
-          workspace,
-          worktree,
-          spec,
-          snapshot_fingerprint: captured.snapshot_fingerprint,
-          context_fingerprint: captured.bundle.fingerprint,
-          one_off_profile: null,
-          instructions:
-            "Generate one concise commit message describing the selected changes.",
-        }),
-        "executed",
-      );
+      report("Reading selected changes…");
+      const execution =
+        bulk && repositories
+          ? value(
+              await bridge.request({
+                kind: "review_bulk_ai_messages",
+                workspace,
+                repositories,
+              }),
+              "executed",
+            )
+          : await (async () => {
+              const captured = value(
+                await bridge.request({
+                  kind: "preview_ai_context",
+                  workspace,
+                  worktree,
+                  spec,
+                }),
+                "ai_context",
+              );
+              if (current !== sequence.current || cancelRequested.current)
+                return;
+              report("Starting message generation…");
+              return value(
+                await bridge.request({
+                  kind: "review_ai_messages",
+                  workspace,
+                  worktree,
+                  spec,
+                  snapshot_fingerprint: captured.snapshot_fingerprint,
+                  context_fingerprint: captured.bundle.fingerprint,
+                  one_off_profile: null,
+                  instructions: finishBatch
+                    ? "Write a short local subject and a nonempty body describing only this repository’s included changes. Explain what changed. Use only supported facts."
+                    : "Generate one concise commit message describing the selected changes.",
+                }),
+                "executed",
+              );
+            })();
+      if (!execution) return;
       if (!execution.ai_job_id || !execution.ai_request_fingerprint)
         throw new Error("The AI request did not start. Try again.");
       const id = execution.ai_job_id;
@@ -221,7 +257,7 @@ export function AiCommitFill({
         await bridge.request({ kind: "cancel_ai_job", id });
         return;
       }
-      setProgress("Waiting for the model…");
+      report("Waiting for the model…");
       const deadline = Date.now() + settings.connection.timeout_ms + 30000;
       let streamed = "";
       while (current === sequence.current) {
@@ -239,8 +275,8 @@ export function AiCommitFill({
           setMetrics(result.progress);
           if (result.progress.message && result.progress.message !== streamed) {
             streamed = result.progress.message;
-            setProgress("Writing commit message…");
-            if (!apply(streamed)) return;
+            report("Writing commit message…");
+            if (!finishBatch && !apply(streamed)) return;
           }
         }
         if (
@@ -252,7 +288,9 @@ export function AiCommitFill({
         if (result?.phase === "failed")
           throw new Error(
             (result.error ?? "Message generation failed. Try again.") +
-              (streamed ? " The partial message remains in the editor." : ""),
+              (streamed && !finishBatch
+                ? " The partial message remains in the editor."
+                : ""),
           );
         if (result?.phase === "cancelled") return;
         if (result?.phase === "complete") {
@@ -265,7 +303,21 @@ export function AiCommitFill({
             throw new Error(
               "The AI returned an invalid commit message. Try again.",
             );
-          const { subject, body } = candidate.candidate.message;
+          const { subject, body: generatedBody } = candidate.candidate.message;
+          let body = generatedBody;
+          if (finishBatch && !body?.trim()) {
+            if (bulk && repositories) {
+              const files = repositories.reduce(
+                (total, repo) => total + repo.selected.length,
+                0,
+              );
+              body = `Bulk commit covering ${files} selected file${files === 1 ? "" : "s"} across ${repositories.length} repositor${repositories.length === 1 ? "y" : "ies"}.`;
+            } else {
+              body =
+                "Included files:\n" +
+                selected.map(({ path }) => `- ${pathText(path)}`).join("\n");
+            }
+          }
           if (!result.progress)
             setMetrics({
               message: `${subject}${body ? `\n\n${body}` : ""}`,
@@ -274,8 +326,7 @@ export function AiCommitFill({
               input_tokens: result.result.value.input_tokens ?? null,
               output_tokens: result.result.value.output_tokens ?? null,
             });
-          apply(`${subject}${body ? `\n\n${body}` : ""}\n`);
-          return;
+          return `${subject}${body ? `\n\n${body}` : ""}\n`;
         }
         if (Date.now() >= deadline) {
           await bridge.request({ kind: "cancel_ai_job", id });
@@ -283,6 +334,37 @@ export function AiCommitFill({
         }
         await new Promise((resolve) => setTimeout(resolve, 400));
       }
+    }
+    try {
+      phase = finishBatch && includeGlobal ? "Shared message · " : "";
+      const global =
+        finishBatch && repositories && !includeGlobal
+          ? ""
+          : await generateOne(worktree, selected, !!repositories);
+      if (
+        global == null ||
+        current !== sequence.current ||
+        cancelRequested.current
+      )
+        return;
+      if (!finishBatch || !repositories) {
+        apply(global);
+        return;
+      }
+      const locals = new Map<string, string>();
+      for (const [index, repo] of repositories.entries()) {
+        job.current = null;
+        phase = `Repository ${index + 1} of ${repositories.length} · `;
+        report("Reading changes…");
+        const local = await generateOne(repo.worktree, repo.selected, false);
+        if (!local || current !== sequence.current || cancelRequested.current)
+          return;
+        locals.set(repo.worktree, local);
+      }
+      if (!finishBatch(global, locals))
+        throw new Error(
+          "Drafts changed during generation. Run AI Assist again to use the current drafts.",
+        );
     } catch (e) {
       if (current === sequence.current && !cancelRequested.current)
         setError(e instanceof Error ? e.message : String(e));
@@ -314,9 +396,11 @@ export function AiCommitFill({
     unavailable ??
     (busy
       ? "Wait for the current operation to finish."
-      : !selected.length
-        ? "Select changed files to generate a commit message."
-        : null);
+      : repositories?.some((repo) => !repo.selected.length)
+        ? "Include changed files in every selected repository to generate a shared message."
+        : !selected.length
+          ? "Select changed files to generate a commit message."
+          : null);
   return (
     <div className="ai-commit-fill">
       <button

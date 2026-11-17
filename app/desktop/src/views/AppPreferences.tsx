@@ -18,6 +18,7 @@ import type {
 type AppPreferences = Required<StoredPreferences>;
 const defaults: AppPreferences = {
   textarea_heights: {},
+  scoped_textarea_heights: {},
   generation_timeout_seconds: 60,
 };
 type PreferencesContext = {
@@ -70,10 +71,22 @@ export function AppPreferencesProvider({
         change.kind === "textarea_height"
           ? {
               ...current,
-              textarea_heights: {
-                ...current.textarea_heights,
-                [change.field]: change.height,
-              },
+              ...(change.scope
+                ? {
+                    scoped_textarea_heights: {
+                      ...current.scoped_textarea_heights,
+                      [change.scope]: {
+                        ...current.scoped_textarea_heights[change.scope],
+                        [change.field]: change.height,
+                      },
+                    },
+                  }
+                : {
+                    textarea_heights: {
+                      ...current.textarea_heights,
+                      [change.field]: change.height,
+                    },
+                  }),
             }
           : { ...current, generation_timeout_seconds: change.seconds },
       );
@@ -114,12 +127,18 @@ export function AppPreferencesProvider({
 
 export function RememberedTextarea({
   field,
+  scope,
   style,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement> & { field: TextareaField }) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  field: TextareaField;
+  scope?: string;
+}) {
   const { preferences, update, register } = useAppPreferences();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const saved = preferences.textarea_heights[field];
+  const saved = scope
+    ? preferences.scoped_textarea_heights[scope]?.[field]
+    : preferences.textarea_heights[field];
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -133,7 +152,12 @@ export function RememberedTextarea({
         height <= 4096 &&
         height !== saved
       )
-        update({ kind: "textarea_height", field, height });
+        update({
+          kind: "textarea_height",
+          field,
+          height,
+          ...(scope ? { scope } : {}),
+        });
     };
     const observer =
       typeof ResizeObserver === "undefined"
@@ -151,7 +175,7 @@ export function RememberedTextarea({
       window.removeEventListener("pointerup", save, true);
       unregister();
     };
-  }, [field, saved, update, register]);
+  }, [field, scope, saved, update, register]);
   return (
     <textarea
       {...props}

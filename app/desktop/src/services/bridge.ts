@@ -55,7 +55,7 @@ export interface Bridge {
   openProjectRepository?(): Promise<void>;
   repositoryPathAction?(
     target: { workspace: string; worktree?: string },
-    action: "copy" | "reveal" | "open",
+    action: "copy" | "reveal" | "open" | "open_parent",
   ): Promise<void>;
   manageAiToken?(connection: string): Promise<void>;
   pickAiImport?(): Promise<{ source: string; display: NativePath } | null>;
@@ -152,7 +152,7 @@ export class NativeBridge implements Bridge {
   }
   repositoryPathAction(
     target: { workspace: string; worktree?: string },
-    action: "copy" | "reveal" | "open",
+    action: "copy" | "reveal" | "open" | "open_parent",
   ) {
     return invoke<void>("repository_path_action", { target, action });
   }
