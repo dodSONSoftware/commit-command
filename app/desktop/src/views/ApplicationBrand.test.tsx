@@ -58,7 +58,11 @@ it("opens the branded About dialog, shows the local license and restores focus",
   expect(
     within(dialog).getByRole("button", { name: "View License" }),
   ).toHaveFocus();
-  expect(within(dialog).getByText("version 0.2.6")).toBeVisible();
+  expect(
+    within(dialog).getByText(
+      `version ${readFileSync("../../VERSION", "utf8").trim()}`,
+    ),
+  ).toBeVisible();
   expect(within(dialog).getByText("Randel Dodson")).toBeVisible();
   expect(within(dialog).getByText("© 2026 Randel Dodson")).toBeVisible();
   await user.click(
@@ -68,7 +72,11 @@ it("opens the branded About dialog, shows the local license and restores focus",
   expect(license).toHaveAttribute("readonly");
   expect(license).toHaveValue(readFileSync("../../LICENSE", "utf8"));
   expect(license.previousElementSibling).toHaveClass("about-actions");
-  expect(within(dialog).getByText("version 0.2.6")).toBeVisible();
+  expect(
+    within(dialog).getByText(
+      `version ${readFileSync("../../VERSION", "utf8").trim()}`,
+    ),
+  ).toBeVisible();
   expect(within(dialog).queryByText("Publisher")).toBeNull();
   expect(within(dialog).queryByText(/publishing under/)).toBeNull();
   await user.click(
@@ -117,4 +125,24 @@ it("opens only the fixed native repository action and reports launch failure", a
   await screen.findByRole("alert");
   expect(host.openProjectRepository).toHaveBeenCalledWith();
   expect(host.request).not.toHaveBeenCalled();
+});
+
+it("keeps app packages and bundle configuration aligned with root VERSION", () => {
+  const version = readFileSync("../../VERSION", "utf8").trim();
+  for (const name of [
+    "package.json",
+    "package-lock.json",
+    "src-tauri/tauri.conf.json",
+  ]) {
+    const metadata = JSON.parse(readFileSync(name, "utf8"));
+    expect(metadata.version).toBe(version);
+    if (name === "package-lock.json")
+      expect(metadata.packages[""].version).toBe(version);
+  }
+  for (const name of ["src-tauri/Cargo.toml", "src-tauri/Cargo.lock"]) {
+    const metadata = readFileSync(name, "utf8");
+    expect(metadata).toContain(
+      `name = "gitfleet-desktop"\nversion = "${version}"`,
+    );
+  }
 });

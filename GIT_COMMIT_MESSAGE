@@ -1,14 +1,13 @@
-feat: add explicit commit reviews and persistent upstream status
+fix: align app and bundle versions with root VERSION
 
-[0.6.0] Copper Ferret
+[0.6.1] Copper Ferret
 
-- commits: Require an interstitial review and explicit execution for single-repository commits; preserve drafts and changes on cancellation
-- upstreams: Check servers on startup and refresh, persist dated last-known results, and keep failures visible
-- remotes: Share sync status across repository views and guide downloads, imports and fast-forward pulls through separate reviews
-- desktop: Compact Bulk Commit controls, make repository selection collapsible, align Tree selection and tab hover styling, and emphasize readiness text
-- tests: Cover commit confirmation and cancellation, upstream persistence, reviewed update flows and compact controls; regenerate IPC contracts and resolve Clippy warnings
-- VERSION: Increment version from 0.5.0 to 0.6.0
+- desktop: Synchronize npm, Cargo, Tauri and lockfile versions so About and macOS bundle metadata match VERSION
+- build: Synchronize metadata before dev/build and reject drift in native builds, validation and bundle assembly
+- tests: Verify About and package alignment, read-only drift checks, invalid-version rejection and unchanged dependency versions
+- docs: Document the desktop version synchronization workflow
+- VERSION: Increment version from 0.6.0 to 0.6.1 and synchronize app metadata
 - README.md: Update Copper Ferret release information
-- CHANGELOG.md: Record the 0.6.0 changes while preserving earlier release notes
+- CHANGELOG.md: Record the version-alignment fix while preserving earlier releases
 
 developed by Randel Dodson and AI

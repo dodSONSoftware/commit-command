@@ -6,6 +6,8 @@ set -eu
 export RUST_TEST_THREADS
 cd "$(dirname "$0")/.."
 python3 ../core/scripts/check-prerequisites.py --desktop
+npm run version:check
+python3 -m unittest discover -s scripts -p 'test_*.py'
 npm run typecheck
 npm run lint
 npm run contracts -- --check

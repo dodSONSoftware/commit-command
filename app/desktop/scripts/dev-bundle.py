@@ -3,6 +3,9 @@ from pathlib import Path
 import json
 import plistlib
 import shutil
+import subprocess
+import sys
+subprocess.run([sys.executable, str(Path(__file__).with_name('sync-version.py')), '--check'], check=True)
 native=Path(__file__).resolve().parents[1]/'src-tauri'
 config=json.loads((native/'tauri.conf.json').read_text())
 binary=native/'target/debug/gitfleet-desktop'

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 - 2026-11-17
+
+- Align the desktop npm, Cargo, Tauri and lockfile versions with the root VERSION so About and macOS bundle metadata report the same release.
+- Synchronize desktop version metadata before development and frontend builds; reject mismatches during native builds, validation and development bundle assembly.
+- Add version-alignment and synchronization tests covering stale metadata, invalid VERSION contents and preservation of dependency versions; document the version workflow.
+- Advance VERSION, README release information and this changelog to 0.6.1, Copper Ferret, and synchronize app metadata to the new patch version.
+
 ## 0.6.0 - 2026-11-17
 
 - Require an explicit single-repository commit review showing the exact message, included file versions, hooks and signing, with separate Cancel review and Commit changes controls; preserve drafts and repository contents on cancellation.

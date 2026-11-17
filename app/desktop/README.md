@@ -6,7 +6,7 @@ Use the [desktop UI guide](../../docs/DESKTOP_UI_GUIDE.md) for the complete curr
 
 Settings has Appearance, AI and Workspaces panes, Command–Comma access, remembered pane/title, full-width content and automatic-save feedback. Refresh and write tasks use contextual blur/spinner overlays; immediate Overview refresh precedes its scan. Operation results uses pending-only Apply audit filters and dismiss-on-navigation write feedback. Generation details remains visible; explicit AI Assist authorizes the captured source without an extra Send source dialog. Source/destination revalidation and other request-purpose approvals still apply.
 
-The final code-changing local install passed 105 focused UI tests plus build/lint/type checks and installed signature/content comparison. Native visual/clipboard acceptance of that exact final bundle remains unrecorded. Desktop package/Tauri versions are 0.2.6 while root VERSION is 0.3.0; local ad hoc bundles are not release/notarization evidence.
+The final code-changing local install passed 105 focused UI tests plus build/lint/type checks and installed signature/content comparison. Native visual/clipboard acceptance of that exact final bundle remains unrecorded. App package, Tauri, Cargo and bundle versions follow the root `VERSION`; local ad hoc bundles are not release/notarization evidence.
 
 Tauri is a thin adapter to the presentation-independent Rust Core. Main, Settings and AI suggestions
 windows have separate command permissions. The application includes
@@ -201,3 +201,11 @@ again. The [active-sheet acceptance report](../../docs/reports/G02_ACTIVE_SHEET_
 records actual delivery, no implicit approval, cancellation/retry and restart.
 Immediate native sheet cancellation/exit and actual Dock/session acceptance are
 not inferred. Test scheduling and delivery audit remain non-default.
+
+## App version
+
+The root `VERSION` is authoritative. About reads the synchronized package version. `npm run build` and
+`npm run dev` synchronize desktop package, lockfile, Cargo and Tauri versions
+before starting. Run `npm run version:sync` before building directly with Cargo;
+`npm run version:check`, the native build and the development bundler reject stale
+metadata. Dependency package versions are independent.
