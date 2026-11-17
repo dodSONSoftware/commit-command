@@ -163,6 +163,16 @@ pub enum WorkspaceDestination {
     Operations,
     BulkCommit,
 }
+/// Last observed upstream state for presentation only; never a write capability.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamCheckState {
+    pub generation: String,
+    pub checked: u64,
+    pub comparison: Option<crate::writes::UpstreamComparison>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopState {
@@ -176,6 +186,8 @@ pub struct DesktopState {
     pub active_tab: Option<String>,
     pub selected: Vec<String>,
     pub drafts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub upstream_checks: BTreeMap<String, UpstreamCheckState>,
     pub filter: String,
     pub layout: String,
     pub sort: OverviewSort,
@@ -209,6 +221,7 @@ impl Default for DesktopState {
             active_tab: None,
             selected: Vec::new(),
             drafts: BTreeMap::new(),
+            upstream_checks: BTreeMap::new(),
             filter: String::new(),
             layout: "table".into(),
             sort: OverviewSort::Path,
@@ -297,6 +310,34 @@ pub(super) fn load(writes: &mut ControlledWrites, id: &WorkspaceId) -> Result<De
 }
 pub(super) fn validate(s: &DesktopState) -> Result<()> {
     s.activity.validate()?;
+    if s.upstream_checks.len() > 10_000
+        || s.upstream_checks.iter().any(|(id, check)| {
+            id.is_empty()
+                || id.len() > 4096
+                || id.contains('\0')
+                || check.generation.len() > 256
+                || check.checked > 253_402_300_799_999
+                || (check.comparison.is_none() && check.error.is_none())
+                || check
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.len() > 4096 || error.contains('\0'))
+                || check.comparison.as_ref().is_some_and(|comparison| {
+                    comparison.upstream_tip.len() > 64
+                        || comparison.observed_at_ms > 253_402_300_799_999
+                        || comparison.incoming.len() > 50
+                        || comparison.outgoing.len() > 50
+                        || comparison
+                            .incoming
+                            .iter()
+                            .chain(&comparison.outgoing)
+                            .any(|line| line.len() > 4096 || line.contains('\0'))
+                })
+        })
+    {
+        return Err(invalid("Invalid or oversized upstream presentation state"));
+    }
+
     if s.version != 1 {
         return Err(Error::with_kind(
             ErrorKind::NewerSchema,

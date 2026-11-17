@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -15,6 +16,7 @@ function fixture(
   configured: boolean,
   selected = true,
   beginUpdate?: () => (message: string) => boolean,
+  compactGenerationDetails = false,
 ) {
   const onUse = vi.fn();
   const request = vi.fn<Bridge["request"]>();
@@ -73,6 +75,7 @@ function fixture(
     <AiCommitFill
       onUse={onUse}
       beginUpdate={beginUpdate}
+      compactGenerationDetails={compactGenerationDetails}
       bridge={bridge}
       workspace="ws"
       worktree="wt"
@@ -129,8 +132,9 @@ it("requires selected changes even when local AI configuration is available", as
 async function generation(
   failed = false,
   beginUpdate?: () => (message: string) => boolean,
+  compactGenerationDetails = false,
 ) {
-  const f = fixture(true, true, beginUpdate);
+  const f = fixture(true, true, beginUpdate, compactGenerationDetails);
   const settings = await f.request.mock.results[0].value;
   let loading = false;
   f.request.mockImplementation(async (request) => {
@@ -715,4 +719,20 @@ it("rejects an old workspace response while a newer generation can complete", as
   );
   fireEvent.click(screen.getByRole("button", { name: "Generate message" }));
   await waitFor(() => expect(f.onUse).toHaveBeenCalledOnce());
+});
+
+it("keeps compact generation statistics collapsed until requested", async () => {
+  const f = await generation(false, undefined, true);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Generate message" }),
+  );
+  await waitFor(() => expect(f.onUse).toHaveBeenCalled());
+  const summary = screen.getByText("Generation details");
+  const details = summary.closest("details");
+  expect(details).not.toHaveAttribute("open");
+  const info = screen.getByLabelText("AI generation information");
+  expect(info).not.toBeVisible();
+  await userEvent.click(summary);
+  expect(details).toHaveAttribute("open");
+  expect(info).toBeVisible();
 });

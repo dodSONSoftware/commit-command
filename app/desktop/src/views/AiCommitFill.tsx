@@ -18,8 +18,10 @@ export function AiCommitFill({
   beginBatch,
   onGeneratingChange,
   buttonLabel = "Generate message",
+  compactGenerationDetails = false,
 }: {
   buttonLabel?: string;
+  compactGenerationDetails?: boolean;
   bridge: Bridge;
   workspace: string;
   worktree: string;
@@ -401,6 +403,7 @@ export function AiCommitFill({
         : !selected.length
           ? "Select changed files to generate a commit message."
           : null);
+  const GenerationDetails = compactGenerationDetails ? "details" : "div";
   return (
     <div className="ai-commit-fill">
       <button
@@ -416,8 +419,12 @@ export function AiCommitFill({
         {generating ? "Generating message…" : buttonLabel}
       </button>
       {(metrics || elapsed != null) && (
-        <div className="ai-generation-details">
-          <h3>Generation details</h3>
+        <GenerationDetails className="ai-generation-details">
+          {compactGenerationDetails ? (
+            <summary>Generation details</summary>
+          ) : (
+            <h3>Generation details</h3>
+          )}
           <dl
             className="ai-generation-info"
             aria-label="AI generation information"
@@ -449,7 +456,7 @@ export function AiCommitFill({
               <dd>{metrics?.output_tokens?.toLocaleString() ?? "—"}</dd>
             </div>
           </dl>
-        </div>
+        </GenerationDetails>
       )}
       {generating && (
         <div className="operation-progress">

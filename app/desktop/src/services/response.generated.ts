@@ -821,6 +821,7 @@ export type ContentSource = "index" | "working_tree";
  * via the `definition` "ReviewedOperation".
  */
 export type ReviewedOperation =
+  | "commit"
   | "bulk_commit"
   | "push"
   | "pre_push_check"
@@ -2655,6 +2656,9 @@ export interface DesktopState {
   sort: OverviewSort;
   tabs: RepositoryTab[];
   theme: string;
+  upstream_checks?: {
+    [k: string]: UpstreamCheckState;
+  };
   version: number;
 }
 export interface ActivityViewState {
@@ -2686,6 +2690,18 @@ export interface RepositoryTab {
   worktree: string;
 }
 /**
+ * Last observed upstream state for presentation only; never a write capability.
+ *
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "UpstreamCheckState".
+ */
+export interface UpstreamCheckState {
+  checked: number;
+  comparison?: UpstreamComparison | null;
+  error?: string | null;
+  generation: string;
+}
+/**
  * This interface was referenced by `Response`'s JSON-Schema
  * via the `definition` "TrustState".
  */
@@ -2712,6 +2728,7 @@ export interface ReviewDisplay {
    */
   allow_in_read_only_build?: boolean;
   bulk?: BatchReview | null;
+  commit?: CommitReview | null;
   content: string;
   epoch: number;
   expires_at_ms: number;
@@ -2755,6 +2772,19 @@ export interface BatchReviewItem {
 export interface SelectedPath {
   path: NativePath;
   source: ContentSource;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `Response`'s JSON-Schema
+ * via the `definition` "CommitReview".
+ */
+export interface CommitReview {
+  branch: string;
+  hooks: HookPolicy;
+  message: string;
+  selected: SelectedPath[];
+  signer?: string | null;
+  worktree: NativePath;
   [k: string]: unknown;
 }
 /**

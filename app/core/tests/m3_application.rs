@@ -4643,7 +4643,7 @@ fn large_files_stage_unstage_and_commit_using_git_object_ids_without_file_size_c
         let mut remaining = size;
         let mut buffer = [0u8; 65536];
         while remaining > 0 {
-            for word in buffer.chunks_exact_mut(8) {
+            for word in buffer.as_chunks_mut::<8>().0 {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
@@ -5822,4 +5822,156 @@ fn repository_view_migrates_legacy_tabs_and_persists_one_shared_selection() {
             }
         )
         .is_err());
+}
+
+#[test]
+fn upstream_presentation_history_preserves_success_and_failure_across_restart() {
+    let (f, mut app, ws, wt) = setup();
+    let before = tree_bytes(&f.repo);
+    let legacy: DesktopState = serde_json::from_value({
+        let mut raw = serde_json::to_value(DesktopState::default()).unwrap();
+        raw.as_object_mut().unwrap().remove("upstream_checks");
+        raw
+    })
+    .unwrap();
+    assert!(legacy.upstream_checks.is_empty());
+    let mut state = serde_json::to_value(legacy).unwrap();
+    state["upstream_checks"][&wt] = json!({
+        "generation":"fixture", "checked":2000,
+        "error":"SSH host configuration is incomplete",
+        "comparison": {
+            "upstream_tip":"a".repeat(40), "ahead":0, "behind":3,
+            "observed_at_ms":1000, "incoming":["aaaaaaa Update README"], "outgoing":[]
+        }
+    });
+    let state: DesktopState = serde_json::from_value(state).unwrap();
+    app.request(
+        app.epoch(),
+        Request::SaveState {
+            workspace: ws.clone(),
+            state: state.clone(),
+        },
+    )
+    .unwrap();
+    let mut invalid = state;
+    invalid.upstream_checks.get_mut(&wt).unwrap().error = Some("x".repeat(4097));
+    assert_eq!(
+        app.request(
+            app.epoch(),
+            Request::SaveState {
+                workspace: ws.clone(),
+                state: invalid
+            }
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::InvalidRequest
+    );
+    drop(app);
+    let mut app = Application::open(&f.root.join("state"), fixture_options(&f)).unwrap();
+    let Data::State(saved) = app
+        .request(app.epoch(), Request::LoadState { workspace: ws })
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    let check = &saved.upstream_checks[&wt];
+    assert_eq!(check.checked, 2000);
+    assert_eq!(
+        check.error.as_deref(),
+        Some("SSH host configuration is incomplete")
+    );
+    let last_success = check.comparison.as_ref().unwrap();
+    assert_eq!(last_success.observed_at_ms, 1000);
+    assert_eq!(last_success.behind, 3);
+    assert_eq!(tree_bytes(&f.repo), before);
+}
+
+#[test]
+fn single_commit_requires_explicit_review_execution_and_cancel_preserves_repository() {
+    let (f, mut app, ws, wt) = setup();
+    trust(&mut app, &ws, &wt);
+    fs::write(f.repo.join("file.txt"), b"review this change\n").unwrap();
+    let before = tree_bytes(&f.repo);
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let request = WriteRequest::Commit {
+        selected: vec![SelectedPath {
+            path: NativePath::from_path(Path::new("file.txt")),
+            source: ContentSource::WorkingTree,
+        }],
+        message: "fix: reviewed change\n\nExact reviewed body".into(),
+        hooks: HookPolicy::Execute,
+        signing: SigningPreference::Configured,
+    };
+    let prepare = |app: &mut Application| {
+        let Data::Review(review) = app
+            .request(
+                app.epoch(),
+                Request::Propose {
+                    workspace: ws.clone(),
+                    worktree: wt.clone(),
+                    request: request.clone(),
+                },
+            )
+            .unwrap()
+            .data
+        else {
+            panic!("expected review")
+        };
+        review
+    };
+    let review = prepare(&mut app);
+    assert_eq!(review.operation, Some(ReviewedOperation::Commit));
+    let commit = review.commit.unwrap();
+    assert_eq!(
+        commit.message,
+        "fix: reviewed change\n\nExact reviewed body\n"
+    );
+    assert_eq!(commit.selected.len(), 1);
+    assert_eq!(commit.selected[0].source, ContentSource::WorkingTree);
+    assert_eq!(before, tree_bytes(&f.repo));
+    assert_eq!(head, f.git(&["rev-parse", "HEAD"]));
+    app.request(
+        app.epoch(),
+        Request::CancelReviewedOperation {
+            id: review.id.clone(),
+            operation: ReviewedOperation::Commit,
+        },
+    )
+    .unwrap();
+    assert_eq!(before, tree_bytes(&f.repo));
+    assert!(app
+        .request(
+            app.epoch(),
+            Request::ExecuteReviewedOperation {
+                id: review.id,
+                operation: ReviewedOperation::Commit,
+            }
+        )
+        .is_err());
+    let review = prepare(&mut app);
+    assert_eq!(head, f.git(&["rev-parse", "HEAD"]));
+    let Data::Executed(result) = app
+        .request(
+            app.epoch(),
+            Request::ExecuteReviewedOperation {
+                id: review.id,
+                operation: ReviewedOperation::Commit,
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!("expected explicit execution")
+    };
+    assert!(serde_json::to_value(result)
+        .unwrap()
+        .to_string()
+        .contains("complete"));
+    assert_ne!(head, f.git(&["rev-parse", "HEAD"]));
+    assert_eq!(
+        f.git(&["log", "-1", "--format=%B"]),
+        b"fix: reviewed change\n\nExact reviewed body\n\n"
+    );
 }

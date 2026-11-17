@@ -1,6 +1,6 @@
 # Commit Command
 
-**Release:** Brass Ferret — version 0.5.0.
+**Release:** Copper Ferret — version 0.6.0.
 
 Current interaction details, including inline Bulk Commit selection, filename copying and ignore management, are in the [desktop UI guide](docs/DESKTOP_UI_GUIDE.md). The [November 16 reconciliation](docs/reports/DESKTOP_UI_RECONCILIATION_2026-11-16.md) records the latest UI changes, validation and local installation limits.
 

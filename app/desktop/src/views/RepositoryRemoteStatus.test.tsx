@@ -51,9 +51,7 @@ it.each([
     expect(
       screen.getByText(/Configured remotes: origin, backup/),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Upstream: refs\/remotes\/origin\/main/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Upstream: origin\/main/)).toBeInTheDocument();
   },
 );
 it.each([
@@ -96,7 +94,37 @@ it.each([
       />,
     );
     expect(screen.getByText(label)).toBeVisible();
-    if (behind)
-      expect(screen.getByText("abc1234 Update README")).toBeInTheDocument();
+    if (behind) expect(screen.getByText("Update README")).toBeInTheDocument();
   },
 );
+
+it("keeps checking and failed states explicit alongside dated last-known results", () => {
+  const checked = {
+    ...snapshot,
+    upstreamChecked: 2000,
+    upstreamError: "Connection refused",
+    upstreamLastKnown: { ahead: 0, behind: 3, checked: 1000 },
+    tracking: {
+      reference: "origin/main",
+      oid: null,
+      ahead: null,
+      behind: null,
+      comparison: "local_tracking_refs_only",
+      fetch_freshness: null,
+    },
+  };
+  const view = render(
+    <RepositoryRemoteStatus
+      snapshot={{ ...checked, upstreamChecking: true }}
+    />,
+  );
+  expect(screen.getByText("Checking upstream…")).toBeVisible();
+  expect(screen.getByText(/Previous check failed ·/)).toBeVisible();
+  expect(
+    screen.getByText(/Last successful check: 0 ahead · 3 behind/),
+  ).toBeVisible();
+  view.rerender(<RepositoryRemoteStatus snapshot={checked} />);
+  expect(screen.getByText("? Upstream check failed")).toBeVisible();
+  expect(screen.getByText(/Check failed ·/)).toBeVisible();
+  expect(screen.queryByText("✓ Matches local tracking ref")).toBeNull();
+});

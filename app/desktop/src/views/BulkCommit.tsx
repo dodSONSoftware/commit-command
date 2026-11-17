@@ -82,6 +82,7 @@ export function BulkCommit({
   );
   const searchInput = useRef<HTMLInputElement>(null);
   const [generatingBatch, setGeneratingBatch] = useState(false);
+  const [repositoriesOpen, setRepositoriesOpen] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
 
@@ -349,9 +350,6 @@ export function BulkCommit({
           <div>
             <h1>Bulk Commit</h1>
             {workspaceName && <strong>{workspaceName}</strong>}
-            <p className="muted">
-              Prepare and review local commits across selected repositories.
-            </p>
           </div>
           <button
             type="button"
@@ -458,14 +456,20 @@ export function BulkCommit({
             prepare messages and selections.
           </p>
         )}
-        <section
+        <details
           className="bulk-selection-summary"
+          open={repositoriesOpen}
+          onToggle={(event) => setRepositoriesOpen(event.currentTarget.open)}
           tabIndex={-1}
           aria-label="Selected repositories"
         >
-          <div className="section-title">
-            <h2>Repositories</h2>
-          </div>
+          <summary>
+            <strong>Repositories</strong>
+            <span role="status">
+              {selected.length} selected · {ready} ready ·{" "}
+              {selected.length - ready} need attention
+            </span>
+          </summary>
           <section
             className="bulk-repository-picker"
             aria-label="Choose repositories to commit"
@@ -621,12 +625,7 @@ export function BulkCommit({
                 </p>
               )}
             </div>
-          ) : (
-            <p role="status">
-              {selected.length} selected · {ready} ready ·{" "}
-              {selected.length - ready} need attention
-            </p>
-          )}
+          ) : null}
           <p id={chooserNotice} className="muted">
             Up to 20 repositories per review. Readiness is based on the last
             local check; the review checks fresh content.
@@ -636,7 +635,7 @@ export function BulkCommit({
               Remove {selected.length - 20} repositories to prepare a review.
             </p>
           )}
-        </section>
+        </details>
       </WorkspacePageHeader>
       {selected.length > 0 && (
         <form
@@ -698,12 +697,16 @@ export function BulkCommit({
             });
           }}
         >
-          <WorkspacePageHeader target={headerDock} className="bulk-commit">
+          <WorkspacePageHeader
+            target={headerDock}
+            className="bulk-commit bulk-message-tools"
+          >
             <div className="bulk-ai-toolbar">
               {bulkAi.length > 0 && (
                 <AiCommitFill
                   key={JSON.stringify([bulkAi, sharingEnabled])}
                   buttonLabel="AI Assist"
+                  compactGenerationDetails
                   bridge={bridge}
                   workspace={workspace}
                   worktree={bulkAi[0].worktree}

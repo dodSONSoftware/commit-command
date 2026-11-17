@@ -496,6 +496,7 @@ export type Request =
  * Only these main-window operations offer a separate execution step.
  */
 export type ReviewedOperation =
+  | "commit"
   | "bulk_commit"
   | "push"
   | "pre_push_check"
@@ -1035,6 +1036,9 @@ export interface DesktopState {
   sort: OverviewSort;
   tabs: RepositoryTab[];
   theme: string;
+  upstream_checks?: {
+    [k: string]: UpstreamCheckState;
+  };
   version: number;
 }
 export interface ActivityViewState {
@@ -1060,4 +1064,22 @@ export interface RepositoryTab {
    */
   view: string;
   worktree: string;
+}
+/**
+ * Last observed upstream state for presentation only; never a write capability.
+ */
+export interface UpstreamCheckState {
+  checked: number;
+  comparison?: UpstreamComparison | null;
+  error?: string | null;
+  generation: string;
+}
+export interface UpstreamComparison {
+  ahead: number;
+  behind: number;
+  incoming: string[];
+  observed_at_ms: number;
+  outgoing: string[];
+  upstream_tip: string;
+  [k: string]: unknown;
 }

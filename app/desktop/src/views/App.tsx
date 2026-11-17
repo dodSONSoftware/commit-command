@@ -48,6 +48,7 @@ import type {
   StoredWorktree,
   DesktopState,
   BulkComposerState,
+  UpstreamComparison,
   Diff,
   NativePath,
   RecoveryNotice,
@@ -105,51 +106,71 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [scan, setScan] = useState<ScanSummary | null>(null);
   const [allEntries, setEntries] = useState<StoredWorktree[]>([]);
-  const [upstreams, setUpstreams] = useState<
-    Record<
-      string,
-      {
-        generation: string;
-        ahead: number | null;
-        behind: number | null;
-        checked: number;
-        tip?: string;
-        incoming?: string[];
-        outgoing?: string[];
-        error?: string;
-      }
-    >
+  const [nav, setNav] = useState<DesktopState>(initialState);
+  const [checkingUpstreams, setCheckingUpstreams] = useState<
+    Record<string, string>
   >({});
+  const upstreamSequence = useRef(0);
+  const [syncAction, setSyncAction] = useState<{
+    workspace: string;
+    worktree: string;
+    message: string;
+    error: boolean;
+  } | null>(null);
   const entries = allEntries
-    .filter((e) => !e.superseded_by)
-    .map((e) => {
-      const result = upstreams[e.id];
-      const status = e.status;
-      if (
-        !result ||
-        !status?.tracking ||
-        result.generation !== status.generation ||
-        e.availability !== "available"
-      )
-        return e;
+    .filter((entry) => !entry.superseded_by)
+    .map((entry) => {
+      const result = nav.upstream_checks?.[entry.id];
+      const status = entry.status;
+      if (!status?.tracking || entry.availability !== "available") return entry;
+      const checking = checkingUpstreams[entry.id] === workspace;
+      const current = result?.generation === status.generation;
+      const comparison = result?.comparison;
       return {
-        ...e,
+        ...entry,
         status: {
           ...status,
-          upstreamTip: result.tip,
-          upstreamChecked: result.checked,
-          incoming: result.incoming,
-          outgoing: result.outgoing,
-          upstreamError: result.error,
+          upstreamActionMessage:
+            syncAction?.workspace === workspace &&
+            syncAction.worktree === entry.id
+              ? syncAction.message
+              : undefined,
+          upstreamActionError:
+            syncAction?.workspace === workspace &&
+            syncAction.worktree === entry.id
+              ? syncAction.error
+              : false,
+          upstreamChecking: checking,
+          upstreamStale: !!result && !current,
+          upstreamTip:
+            current && !result?.error ? comparison?.upstream_tip : undefined,
+          upstreamChecked: result?.checked,
+          upstreamError: result?.error,
+          upstreamLastKnown: comparison
+            ? {
+                ahead: comparison.ahead,
+                behind: comparison.behind,
+                checked: comparison.observed_at_ms,
+              }
+            : undefined,
+          incoming: comparison?.incoming,
+          outgoing: comparison?.outgoing,
           tracking: {
             ...status.tracking,
-            ahead: result.ahead,
-            behind: result.behind,
+            ahead: result
+              ? result.error
+                ? null
+                : (comparison?.ahead ?? null)
+              : status.tracking.ahead,
+            behind: result
+              ? result.error
+                ? null
+                : (comparison?.behind ?? null)
+              : status.tracking.behind,
           },
         },
       };
     });
-  const [nav, setNav] = useState<DesktopState>(initialState);
   const [headerDock, setHeaderDock] = useState<HTMLDivElement | null>(null);
   const [bulkReviewDock, setBulkReviewDock] = useState<HTMLDivElement | null>(
     null,
@@ -159,7 +180,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     useState<BulkComposerState>(initialBulkComposer);
   const [checking, setChecking] = useState(false);
   const [pendingActions, setPendingActions] = useState(0);
-  const busy = pendingActions > 0 || checking;
+  const busy =
+    pendingActions > 0 || checking || Object.keys(checkingUpstreams).length > 0;
   const [error, setError] = useState("");
   const [writeNotice, setWriteNotice] = useState<{
     tone: "success" | "cancelled";
@@ -346,7 +368,9 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     );
   const discovering = scanIsContinuing(scan);
   const root = activeWorkspace ? pathText(activeWorkspace.root) : "";
-  const entry = allEntries.find((e) => e.id === nav.active_tab);
+  const entry =
+    entries.find((e) => e.id === nav.active_tab) ??
+    allEntries.find((e) => e.id === nav.active_tab);
   const tab = nav.tabs.find((t) => t.worktree === nav.active_tab);
   const act = useCallback(
     async (action: () => Promise<void>) => {
@@ -387,8 +411,81 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           ? (data.monitor.degraded ?? "Monitoring active workspace")
           : "Monitoring stopped",
       );
+      return data.entries;
     },
     [bridge, setNav],
+  );
+  const checkUpstreams = useCallback(
+    async (ws: string) => {
+      const sequence = ++upstreamSequence.current;
+      let recorded: StoredWorktree[];
+      try {
+        recorded = (await inventory(ws)) ?? [];
+      } catch (error) {
+        if (context.current === ws && upstreamSequence.current === sequence)
+          setCheckingUpstreams({});
+        throw error;
+      }
+      const candidates = recorded.filter(
+        (entry) =>
+          !entry.superseded_by &&
+          entry.availability === "available" &&
+          entry.status?.tracking,
+      );
+      if (context.current !== ws || upstreamSequence.current !== sequence)
+        return;
+      setCheckingUpstreams(
+        Object.fromEntries(candidates.map((entry) => [entry.id, ws])),
+      );
+      try {
+        for (const entry of candidates) {
+          if (context.current !== ws || upstreamSequence.current !== sequence)
+            break;
+          const generation = entry.status!.generation;
+          let comparison: UpstreamComparison | undefined;
+          let error: string | null = null;
+          try {
+            comparison = value(
+              await bridge.request({
+                kind: "check_upstream",
+                workspace: ws,
+                worktree: entry.id,
+              }),
+              "upstream_comparison",
+            );
+          } catch (failure) {
+            error = String(failure).replaceAll("\0", "").slice(0, 1000);
+          }
+          if (context.current !== ws || upstreamSequence.current !== sequence)
+            break;
+          const checked = comparison?.observed_at_ms ?? Date.now();
+          setNav((current) => ({
+            ...current,
+            upstream_checks: {
+              ...current.upstream_checks,
+              [entry.id]: {
+                generation,
+                checked,
+                error,
+                comparison:
+                  comparison ??
+                  current.upstream_checks?.[entry.id]?.comparison ??
+                  null,
+              },
+            },
+          }));
+          setCheckingUpstreams((current) => {
+            const next = { ...current };
+            delete next[entry.id];
+            return next;
+          });
+        }
+      } finally {
+        if (context.current === ws && upstreamSequence.current === sequence)
+          setCheckingUpstreams({});
+      }
+    },
+    [bridge, inventory, setNav],
   );
   const load = useCallback(
     async (scanOnOpen = false) => {
@@ -412,7 +509,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         setWorkspace(ws);
         setBulkComposer(initialBulkComposer);
         setEntries([]);
-        setUpstreams({});
+        upstreamSequence.current++;
+        setCheckingUpstreams({});
         setScan(null);
         setMonitor("Not monitoring");
         if (ws) {
@@ -469,7 +567,20 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       }
       if (ws) {
         setLoadStage("inventory");
-        await inventory(ws);
+        const recorded = await inventory(ws);
+        if (scanOnOpen)
+          setCheckingUpstreams(
+            Object.fromEntries(
+              (recorded ?? [])
+                .filter(
+                  (entry) =>
+                    !entry.superseded_by &&
+                    entry.availability === "available" &&
+                    entry.status?.tracking,
+                )
+                .map((entry) => [entry.id, ws]),
+            ),
+          );
         if (scanOnOpen && !returningToChooser.current) {
           // Make recorded results available before the fresh local check.
           setLoading(false);
@@ -500,10 +611,12 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             }
             setChecking(false);
           }
+          if (context.current === ws && !returningToChooser.current)
+            await checkUpstreams(ws);
         }
       }
     },
-    [bridge, inventory, setError, setNav, setBulkComposer],
+    [bridge, inventory, checkUpstreams, setError, setNav, setBulkComposer],
   );
   useEffect(() => {
     let live = true;
@@ -806,6 +919,12 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       }
     } else setManageWorkspaces(true);
   }
+  const {
+    review: reviewSingleCommit,
+    reviewDialog: commitDialog,
+    reviewing: commitReviewing,
+  } = useOperationReview(bridge, `${workspace ?? ""}:${entry?.id ?? ""}`);
+  const [commitExecuting, setCommitExecuting] = useState(false);
   async function propose(
     request: WriteRequest,
     fileCount: number,
@@ -815,15 +934,34 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     const revision = draftRevisions.current.get(entry.id) ?? 0;
     const generation = contextRevision.current;
     setWriteNotice(null);
-    const response = await bridge.request(
-      {
-        kind: "propose",
-        workspace,
-        worktree: entry.id,
-        request,
-      },
-      owner,
-    );
+    let response: Payload;
+    if (request.kind === "commit") {
+      try {
+        const reviewed = await reviewSingleCommit(
+          { kind: "propose", workspace, worktree: entry.id, request },
+          {
+            owner,
+            onExecuting: () => setCommitExecuting(true),
+          },
+        );
+        response = {
+          kind: "executed",
+          value: {
+            result: reviewed?.outcome ?? {
+              phase: "cancelled_before_publication",
+              published: false,
+            },
+          },
+        };
+      } finally {
+        setCommitExecuting(false);
+      }
+    } else {
+      response = await bridge.request(
+        { kind: "propose", workspace, worktree: entry.id, request },
+        owner,
+      );
+    }
     const feedback = writeFeedback(response, request, fileCount);
     const result = response.kind === "executed" ? response.value.result : null;
     const oid =
@@ -950,24 +1088,159 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       />
     );
   const { review: reviewOverview, reviewDialog: overviewDialog } =
-    useOperationReview(bridge, overviewActive ? (workspace ?? "") : "");
+    useOperationReview(bridge, workspace ?? "");
   function reviewPull(entry: StoredWorktree) {
+    if (!workspace) return;
+    const ws = workspace;
     const target = entry.status?.upstreamTip;
-    if (!workspace || typeof target !== "string") return;
+    const note = (message: string, error = false) => {
+      if (context.current === ws)
+        setSyncAction({ workspace: ws, worktree: entry.id, message, error });
+    };
+    if (typeof target !== "string") {
+      note(
+        "Check the server again before reviewing this update. Use Refresh workspace.",
+        true,
+      );
+      return;
+    }
     void act(async () => {
-      const result = await reviewOverview({
-        kind: "review_pull",
-        workspace,
-        worktree: entry.id,
-        expected_target: target,
-      });
-      if (result && context.current === workspace) {
-        setUpstreams((previous) => {
-          const next = { ...previous };
-          delete next[entry.id];
-          return next;
+      try {
+        let expectedTarget = target;
+        const tracking = entry.status?.tracking;
+        if (tracking?.oid?.hex !== target) {
+          note(
+            "Preparing the downloaded updates for review… Your working files are unchanged.",
+          );
+          const comparison = value(
+            await bridge.request({
+              kind: "check_upstream",
+              workspace: ws,
+              worktree: entry.id,
+            }),
+            "upstream_comparison",
+          );
+          if (context.current !== ws) return;
+          expectedTarget = comparison.upstream_tip;
+          setNav((current) => ({
+            ...current,
+            upstream_checks: {
+              ...current.upstream_checks,
+              [entry.id]: {
+                generation: entry.status!.generation,
+                checked: comparison.observed_at_ms,
+                error: null,
+                comparison,
+              },
+            },
+          }));
+          const captures = async () =>
+            value(
+              await bridge.request({
+                kind: "fetch_captures",
+                workspace: ws,
+                worktree: entry.id,
+                offset: 0,
+              }),
+              "fetch_captures",
+            ).items;
+          const matches = (
+            capture: Awaited<ReturnType<typeof captures>>[number],
+          ) =>
+            capture.phase === "complete" &&
+            capture.artifact &&
+            capture.plan.expected_oid.hex === expectedTarget &&
+            `refs/remotes/${capture.plan.remote}/${capture.plan.reference.replace(/^refs\/heads\//, "")}` ===
+              tracking?.reference;
+          let captured = (await captures()).find(matches);
+          if (!captured) {
+            const observations = value(
+              await bridge.request({
+                kind: "remote_observations",
+                workspace: ws,
+                worktree: entry.id,
+                offset: 0,
+              }),
+              "remote_observations",
+            );
+            const observation = observations.items.find(
+              (item) =>
+                item.phase === "complete" &&
+                item.oid?.hex === expectedTarget &&
+                `refs/remotes/${item.plan.remote}/${item.plan.reference.replace(/^refs\/heads\//, "")}` ===
+                  tracking?.reference,
+            );
+            if (!observation)
+              throw new Error(
+                "The server check is no longer available. Refresh workspace and review again.",
+              );
+            note(
+              "Step 1: review downloading the incoming commits. This does not change your branch or working files.",
+            );
+            const download = await reviewOverview({
+              kind: "review_fetch_capture",
+              workspace: ws,
+              worktree: entry.id,
+              observation: observation.plan.id,
+            });
+            if (!download || context.current !== ws) {
+              note(
+                "Update review cancelled. Your branch and working files were not changed.",
+              );
+              return;
+            }
+            captured = (await captures()).find(matches);
+          }
+          if (!captured)
+            throw new Error(
+              "The incoming commits could not be downloaded. Open Remotes to inspect the download result.",
+            );
+          note(
+            "Review saving the downloaded commits locally. A separate pull review will follow before your branch or working files change.",
+          );
+          const imported = await reviewOverview({
+            kind: "review_fetch_import",
+            workspace: ws,
+            worktree: entry.id,
+            capture: captured.plan.id,
+          });
+          if (!imported || context.current !== ws) {
+            note(
+              "Update review cancelled. Your branch and working files were not changed.",
+            );
+            return;
+          }
+          const outcome = imported.outcome;
+          if (
+            !outcome ||
+            typeof outcome !== "object" ||
+            !("phase" in outcome) ||
+            !["complete", "observed_target"].includes(String(outcome.phase))
+          ) {
+            throw new Error(
+              "The downloaded commits were not saved successfully. Open Operation results before trying again.",
+            );
+          }
+        }
+        if (context.current !== ws) return;
+        note("Preparing the fast-forward pull review…");
+        const result = await reviewOverview({
+          kind: "review_pull",
+          workspace: ws,
+          worktree: entry.id,
+          expected_target: expectedTarget,
         });
-        await load(true);
+        if (context.current !== ws) return;
+        if (result) {
+          note("Update finished. Checking the server again…");
+          await load(true);
+          setSyncAction(null);
+        } else
+          note(
+            "Pull review cancelled. Your branch and working files were not changed.",
+          );
+      } catch (error) {
+        note(error instanceof Error ? error.message : String(error), true);
       }
     });
   }
@@ -980,6 +1253,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       inert={closing}
     >
       {overviewDialog}
+      {commitDialog}
       <RefreshingOverlay
         open={refreshingOverview}
         label="Refreshing workspace"
@@ -1435,58 +1709,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                       void act(async () => {
                         try {
                           await load(true);
-                          if (!workspace || context.current !== workspace)
-                            return;
-                          const current = value(
-                            await bridge.request({
-                              kind: "inventory",
-                              workspace,
-                            }),
-                            "inventory",
-                          );
-                          for (const entry of current.entries) {
-                            if (context.current !== workspace) break;
-                            if (
-                              entry.superseded_by ||
-                              entry.availability !== "available" ||
-                              !entry.status?.tracking
-                            )
-                              continue;
-                            const generation = entry.status.generation;
-                            let result;
-                            try {
-                              const comparison = value(
-                                await bridge.request({
-                                  kind: "check_upstream",
-                                  workspace,
-                                  worktree: entry.id,
-                                }),
-                                "upstream_comparison",
-                              );
-                              result = {
-                                generation,
-                                tip: comparison.upstream_tip,
-                                ahead: comparison.ahead,
-                                behind: comparison.behind,
-                                checked: comparison.observed_at_ms,
-                                incoming: comparison.incoming,
-                                outgoing: comparison.outgoing,
-                              };
-                            } catch (error) {
-                              result = {
-                                generation,
-                                ahead: null,
-                                behind: null,
-                                checked: Date.now(),
-                                error: String(error),
-                              };
-                            }
-                            if (context.current === workspace)
-                              setUpstreams((previous) => ({
-                                ...previous,
-                                [entry.id]: result,
-                              }));
-                          }
                         } finally {
                           setRefreshingOverview(false);
                         }
@@ -2071,29 +2293,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                       {nav.selected.length > 0 &&
                         ` · ${nav.selected.length} selected${hiddenSelected ? ` (${hiddenSelected} hidden by filters)` : ""}`}
                     </span>
-                    {nav.layout === "tree" && (
-                      <label>
-                        <input
-                          type="checkbox"
-                          aria-label="Select shown repositories"
-                          checked={
-                            visible.length > 0 &&
-                            selectedShown === visible.length
-                          }
-                          disabled={!visible.length}
-                          ref={(input) => {
-                            if (input)
-                              input.indeterminate =
-                                selectedShown > 0 &&
-                                selectedShown < visible.length;
-                          }}
-                          onChange={(event) =>
-                            selectShown(event.target.checked)
-                          }
-                        />
-                        Select shown
-                      </label>
-                    )}
                     {nav.selected.length > 0 && (
                       <>
                         <button
@@ -2382,6 +2581,24 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                   </div>
                 ) : (
                   <div className="tree">
+                    <label className="tree-select-shown">
+                      <input
+                        type="checkbox"
+                        aria-label="Select shown repositories"
+                        checked={
+                          visible.length > 0 && selectedShown === visible.length
+                        }
+                        disabled={!visible.length}
+                        ref={(input) => {
+                          if (input)
+                            input.indeterminate =
+                              selectedShown > 0 &&
+                              selectedShown < visible.length;
+                        }}
+                        onChange={(event) => selectShown(event.target.checked)}
+                      />
+                      Select shown
+                    </label>
                     {buildTree(visible, root).map((node) => (
                       <Tree
                         key={node.key}
@@ -2408,6 +2625,10 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 bridge={bridge}
                 workspace={workspace!}
                 entry={entry}
+                commitReviewing={commitReviewing}
+                commitExecuting={commitExecuting}
+                onReviewPull={() => reviewPull(entry)}
+                pullDisabled={pullDisabled}
                 onWorktreeChange={(updated) => {
                   if (context.current === workspace)
                     setEntries((current) =>
@@ -2616,6 +2837,10 @@ function Tree({
   );
 }
 function Repository({
+  commitReviewing,
+  commitExecuting,
+  onReviewPull,
+  pullDisabled,
   onWorktreeChange,
   bridge,
   workspace,
@@ -2632,6 +2857,10 @@ function Repository({
   pushPlanning,
   onOperationResults,
 }: {
+  commitReviewing: boolean;
+  commitExecuting: boolean;
+  onReviewPull: () => void;
+  pullDisabled: boolean;
   bridge: Bridge;
   workspace: string;
   entry: StoredWorktree;
@@ -3117,10 +3346,10 @@ function Repository({
         </div>
       )}
       <RefreshingOverlay
-        open={!!repositoryTask || !!staging}
+        open={!commitReviewing && (!!repositoryTask || !!staging)}
         label="Repository operation"
         message={
-          repositoryTask ??
+          (commitExecuting ? "Committing selected changes…" : repositoryTask) ??
           (cancellingStage
             ? "Cancelling…"
             : staging?.kind === "stage"
@@ -3224,6 +3453,19 @@ function Repository({
           Refresh repository
         </button>
       </div>
+      {entry.status?.tracking && (
+        <section
+          className="repository-sync"
+          aria-label="Repository sync status"
+        >
+          <RepositoryRemoteStatus
+            snapshot={entry.status}
+            onPull={onReviewPull}
+            pullDisabled={pullDisabled}
+            expanded
+          />
+        </section>
+      )}
       <div
         className="repository-tabs"
         role="tablist"

@@ -31,6 +31,7 @@ export const initialState: DesktopState = {
   active_tab: null,
   selected: [],
   drafts: {},
+  upstream_checks: {},
   filter: "",
   layout: "table",
   sort: "path",

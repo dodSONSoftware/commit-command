@@ -325,7 +325,12 @@ label {
 .tab {
   display: flex;
 }
-.tab button {
+.tabs > .tab:hover {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, var(--panel));
+}
+.tab button,
+.tab button:hover:not(:disabled) {
   border: 0;
   background: transparent;
 }
@@ -674,6 +679,14 @@ tbody tr:hover {
 }
 .tree-node {
   margin: 5px 0 5px 16px;
+}
+.tree > .tree-select-shown {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px 16px;
+  color: var(--muted);
 }
 .tree-node summary {
   cursor: pointer;
@@ -4366,6 +4379,8 @@ button.warning-shine:disabled {
   pointer-events: none;
 }
 .warning-text-shine {
+  font-size: 150%;
+  font-weight: 700;
   color: var(--yellow);
   background: linear-gradient(
     110deg,
@@ -4449,4 +4464,143 @@ button.warning-shine:disabled {
 .bulk-repository > .bulk-options[open] {
   display: block;
   margin-right: 0;
+}
+
+/* Keep bulk preparation controls compact so repository drafts have room. */
+.workspace-page-header.bulk-commit {
+  padding-top: 10px;
+}
+.workspace-page-header.bulk-commit:last-child {
+  padding-bottom: 10px;
+}
+.workspace-page-header.bulk-commit .activity-header {
+  align-items: center;
+  margin-bottom: 6px;
+}
+.workspace-page-header.bulk-commit .activity-header > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.workspace-page-header.bulk-commit .activity-header h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.workspace-page-header.bulk-commit .activity-header strong {
+  font-size: 12px;
+  color: var(--muted);
+}
+.workspace-page-header.bulk-commit .bulk-workspace-health {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  border: 0;
+  padding: 0;
+  margin: 0 0 10px;
+  background: transparent;
+}
+.workspace-page-header.bulk-commit .bulk-workspace-health h2,
+.workspace-page-header.bulk-commit .bulk-workspace-health p {
+  font-size: 12px;
+  margin: 0;
+}
+.bulk-selection-summary > summary {
+  cursor: pointer;
+  line-height: 1.6;
+}
+.bulk-selection-summary > summary > span {
+  margin-left: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.bulk-selection-summary[open] > summary {
+  margin-bottom: 8px;
+}
+.bulk-commit .bulk-picker-toolbar label.bulk-picker-search {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.bulk-picker-search .bulk-search-field {
+  flex: 1;
+  min-width: 0;
+}
+.bulk-selection-summary > p {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.workspace-page-header.bulk-message-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 14px;
+}
+.bulk-message-tools .bulk-ai-toolbar {
+  flex-wrap: wrap;
+  margin: 0;
+  min-height: 34px;
+  gap: 6px 10px;
+}
+.bulk-message-tools .ai-commit-fill {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.bulk-message-tools .ai-generation-details {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.bulk-message-tools .ai-generation-details > summary {
+  cursor: pointer;
+}
+.bulk-message-tools .ai-generation-info {
+  margin-block: 6px 0;
+}
+.bulk-message-tools .bulk-shared-message {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.bulk-message-tools .bulk-shared-message[open] {
+  grid-column: 1 / -1;
+}
+@media (max-width: 850px) {
+  .workspace-page-header.bulk-message-tools {
+    grid-template-columns: 1fr;
+  }
+  .bulk-picker-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
+.repository-sync {
+  margin-block: 4px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.repository-sync .remote-status details {
+  max-width: 760px;
+  font-size: 13px;
+}
+.remote-status li {
+  margin-block: 5px;
+  line-height: 1.5;
+}
+.remote-status li code {
+  margin-left: 6px;
+  font-size: 0.9em;
+}
+.remote-status .sync-action-progress,
+.remote-status > .error {
+  max-width: 760px;
+  margin-block: 8px;
+  line-height: 1.5;
+}
+.review-summary {
+  white-space: pre-line;
+  line-height: 1.6;
 }

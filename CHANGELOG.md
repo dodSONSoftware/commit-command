@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 - 2026-11-17
+
+- Require an explicit single-repository commit review showing the exact message, included file versions, hooks and signing, with separate Cancel review and Commit changes controls; preserve drafts and repository contents on cancellation.
+- Check configured upstreams at startup as well as Workspace Overview refresh, show checking progress, and retain dated last-known results across restarts while keeping failures explicit.
+- Show the same server sync state in repository tabs and Remotes, explain incoming/outgoing commits in plain language, and guide fast-forward updates through separately reviewed download, import and pull steps with visible progress and errors.
+- Make Bulk Commit repository selection collapsible and compact its fixed header, AI Assist toolbar, shared message control and generation details to leave more room for repository drafts.
+- Keep repository tab hover styling consistent, place Tree selection controls inside the repository card above its checkboxes, and enlarge and bold gold readiness text.
+- Extend Core, IPC contract and UI regression coverage for persistent upstream history, commit confirmation/cancellation, update reviews and compact controls; resolve Rust 1.99 Clippy warnings in review and fixture code.
+- Advance VERSION, README release information and this changelog to 0.6.0, Copper Ferret; preserve component package versions.
+
 ## 0.5.0 - 2026-11-16
 
 - Generate repository-specific AI commit drafts from included changes, with Git-derived path and operation metadata, nonempty body fallbacks, and optional shared overviews that omit file inventories.

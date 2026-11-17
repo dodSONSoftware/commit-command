@@ -3,6 +3,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewedOperation {
+    Commit,
     BulkCommit,
     Push,
     PrePushCheck,
@@ -14,6 +15,16 @@ pub enum ReviewedOperation {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CommitReview {
+    pub worktree: NativePath,
+    pub branch: String,
+    pub message: String,
+    pub selected: Vec<SelectedPath>,
+    pub hooks: HookPolicy,
+    pub signer: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewDisplay {
     pub id: String,
     pub epoch: u64,
@@ -22,6 +33,8 @@ pub struct ReviewDisplay {
     pub operation: Option<ReviewedOperation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bulk: Option<BatchReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<CommitReview>,
     pub title: String,
     pub summary: String,
     pub content: String,
@@ -203,7 +216,7 @@ impl Application {
             Action::VersionRecovery(review)=>("Review observed version Action outcome".into(),format!("Invocation: {}\nFile: {}\nObserved: {:?}\nRecord this observed state only. No file, index, ref, hook, AI or network operation is replayed. Conflicting external content is preserved. The previous file or unfinished candidate is retained in private recovery storage; new mutation/staging requires fresh review.",review.invocation.plan.id,review.invocation.plan.path.display(),review.observed),serde_json::to_string_pretty(review)?),
             Action::Pull(plan) => (
                 "Review Pull".into(),
-                format!("Fast-forward {} to fetched upstream {}.\nCurrent commit: {}\nTarget commit: {}\nThe working tree and index must be clean. Hooks are disabled for this update.", plan.branch, plan.tracking_ref, plan.old, plan.target),
+                format!("Update your local {} branch to the downloaded commits from {}.\n\nThis fast-forward moves your branch and working files to the reviewed server commit without creating a merge commit. It does not push anything. Your working tree and index must be clean. Hooks are disabled for this update.\n\nCurrent commit: {}\nUpdate to: {}", plan.branch.trim_start_matches("refs/heads/"), plan.tracking_ref.trim_start_matches("refs/remotes/"), plan.old, plan.target),
                 serde_json::to_string_pretty(plan)?,
             ),
             Action::Authentication(plan) => (
@@ -236,7 +249,7 @@ impl Application {
             Action::UpstreamRecovery(review)=>("Review upstream configuration recovery".into(),format!("Operation: {}\nAction: {}\n{}",review.operation.plan.transport.id,review.action,review.explanation),serde_json::to_string_pretty(review)?),
             Action::FetchImport(plan)=>(
                 "Review captured branch import".into(),
-                format!("Import verified captured objects and update {}.\nExpected old value: {}\nNew captured commit: {}\nBundle SHA-256: {} ({} bytes)\nThis offline operation adds objects and writes this exact tracking ref and its reflog. It does not merge, change HEAD, index, working files, tags, upstreams or FETCH_HEAD. Hooks and network are disabled. Interrupted publication requires inspection, never automatic replay.",plan.tracking_ref,plan.expected_old.as_ref().map(|v|v.hex.as_str()).unwrap_or("absent"),plan.expected_oid.hex,plan.bundle_digest,plan.bundle_bytes),
+                format!("Save the downloaded {} commits in this repository.\n\nThis updates your locally stored copy of the server branch. Your own branch and working files stay unchanged. To bring those files up to date afterward, review a fast-forward pull.\n\nThis step uses the verified download and does not contact the server or run hooks. It updates only the downloaded objects, the exact remote-tracking reference and its reflog; it does not change HEAD, the index, tags, upstream settings or FETCH_HEAD. Interrupted updates require inspection before continuing.\n\nDownloaded commit: {}", plan.tracking_ref.trim_start_matches("refs/remotes/"), plan.expected_oid.hex),
                 serde_json::to_string_pretty(plan)?,
             ),
             Action::FetchImportRecovery(review)=>("Review captured branch recovery".into(),format!("Operation: {}\nRef: {}\nAction: {}\n{}",review.operation.plan.transport.id,review.operation.plan.tracking_ref,review.action,review.explanation),serde_json::to_string_pretty(review)?),
@@ -278,6 +291,9 @@ impl Application {
             result
         }
         let operation = match &action {
+            Action::Write(plan) if matches!(plan.request, WriteRequest::Commit { .. }) => {
+                Some(ReviewedOperation::Commit)
+            }
             Action::Pull(_) => Some(ReviewedOperation::Pull),
             Action::Batch(_) => Some(ReviewedOperation::BulkCommit),
             Action::PushPublication(_) => Some(ReviewedOperation::Push),
@@ -292,7 +308,29 @@ impl Application {
             Action::Batch(record) => Some(self.batch_review(record)?),
             _ => None,
         };
+        let commit = match &action {
+            Action::Write(plan) => match &plan.request {
+                WriteRequest::Commit { selected, .. } => Some(CommitReview {
+                    worktree: self
+                        .entry(&plan.workspace_id.0, &plan.worktree_id.0)?
+                        .metadata
+                        .root,
+                    branch: plan.branch.clone(),
+                    message: String::from_utf8(plan.message.clone())
+                        .map_err(|_| invalid("Commit message is not UTF-8"))?,
+                    selected: selected.clone(),
+                    hooks: plan.hooks,
+                    signer: plan
+                        .signing
+                        .as_ref()
+                        .map(|signing| signing.fingerprint.clone()),
+                }),
+                _ => None,
+            },
+            _ => None,
+        };
         let display = ReviewDisplay {
+            commit,
             bulk,
             operation,
             id: id.clone(),

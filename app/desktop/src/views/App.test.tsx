@@ -107,6 +107,12 @@ it("persists compact density and sidebar visibility without losing the saved wid
     screen.getByRole("separator", { name: "Sidebar width" }),
   ).toHaveAttribute("aria-valuenow", "260");
 });
+async function applyCommitReview() {
+  const dialog = await screen.findByRole("dialog", { name: "Review commit" });
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Commit changes" }),
+  );
+}
 function fake(writes = false) {
   const requests: Request[] = [];
   const saved: DesktopState[] = [];
@@ -119,6 +125,28 @@ function fake(writes = false) {
     request: async (request): Promise<Payload> => {
       requests.push(request);
       switch (request.kind) {
+        case "propose":
+          if (request.request.kind === "commit")
+            return {
+              kind: "review",
+              value: {
+                id: "commit-review",
+                epoch: 1,
+                operation: "commit",
+                expires_at_ms: Date.now() + 60_000,
+                title: "Review commit",
+                summary: "Review selected changes",
+                content: "diff --git a/file.txt b/file.txt\n+reviewed content",
+                commit: {
+                  worktree: { encoding: "utf8", value: "/tmp/project/parent" },
+                  branch: "refs/heads/main",
+                  message: request.request.message,
+                  selected: request.request.selected,
+                  hooks: request.request.hooks,
+                },
+              },
+            };
+          return { kind: "done" };
         case "app_preferences":
           return {
             kind: "app_preferences",
@@ -1358,7 +1386,7 @@ it.each(["Stage", "Unstage", "Commit"] as const)(
           path: newPath,
         });
       }
-      if (request.kind === "propose")
+      if (request.kind === "propose" && request.request.kind !== "commit")
         return {
           kind: "executed",
           value: { result: { phase: "complete", published: false } },
@@ -1453,7 +1481,7 @@ it("opens the active workspace from the main path without repeating its identity
   );
 });
 
-it("commits selected files and a message without a separate trust step", async () => {
+it("reviews exact selected content and cancels without executing or clearing the draft", async () => {
   const { bridge, requests } = fake(true);
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
@@ -1481,6 +1509,33 @@ it("commits selected files and a message without a separate trust step", async (
       }),
     }),
   );
+  const review = await screen.findByRole("dialog", { name: "Review commit" });
+  expect(within(review).getByText("fix: selected change")).toBeVisible();
+  expect(within(review).getByRole("listitem")).toHaveTextContent(
+    "file.txt · Staged content",
+  );
+  expect(requests.some((r) => r.kind === "execute_reviewed_operation")).toBe(
+    false,
+  );
+  await userEvent.click(
+    within(review).getByRole("button", { name: "Cancel review" }),
+  );
+  expect(requests).toContainEqual({
+    kind: "cancel_reviewed_operation",
+    id: "commit-review",
+    operation: "commit",
+  });
+  expect(requests.some((r) => r.kind === "execute_reviewed_operation")).toBe(
+    false,
+  );
+  expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
+    "fix: selected change",
+  );
+  expect(
+    screen.getByRole("checkbox", {
+      name: "Include file.txt from staged changes",
+    }),
+  ).toBeChecked();
   expect(
     requests.some(
       (r) => r.kind === "review_trust" || r.kind === "trust_status",
@@ -1858,7 +1913,7 @@ it.each(["raw", "structured"])(
     const original = bridge.request;
     let finish!: (payload: Payload) => void;
     bridge.request = async (r) =>
-      r.kind === "propose"
+      r.kind === "execute_reviewed_operation"
         ? new Promise<Payload>((resolve) => {
             finish = resolve;
           })
@@ -1882,6 +1937,7 @@ it.each(["raw", "structured"])(
     await userEvent.click(
       screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
+    await applyCommitReview();
     expect(
       screen.getByRole("textbox", {
         name: mode === "raw" ? "Commit message" : "Commit message subject",
@@ -1915,7 +1971,7 @@ it.each(["blocked", "cancelled_before_publication"])(
     const { bridge } = fake(true);
     const original = bridge.request;
     bridge.request = async (r) =>
-      r.kind === "propose"
+      r.kind === "execute_reviewed_operation"
         ? { kind: "executed", value: { result: { phase, published: false } } }
         : original(r);
     render(<App bridge={bridge} />);
@@ -1933,6 +1989,7 @@ it.each(["blocked", "cancelled_before_publication"])(
     await userEvent.click(
       screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
+    await applyCommitReview();
     expect(screen.getByRole("textbox", { name: "Commit message" })).toHaveValue(
       "Keep this draft\n\nAnd its body",
     );
@@ -1953,7 +2010,7 @@ it.each([false, true, "restore"] as const)(
     const original = bridge.request;
     let finish!: (value: Payload) => void;
     bridge.request = async (request) =>
-      request.kind === "propose"
+      request.kind === "execute_reviewed_operation"
         ? new Promise<Payload>((resolve) => {
             finish = resolve;
           })
@@ -1972,6 +2029,7 @@ it.each([false, true, "restore"] as const)(
     await userEvent.click(
       screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
+    await applyCommitReview();
     if (edited) fireEvent.change(message, { target: { value: "draft B" } });
     if (edited === "restore")
       fireEvent.change(message, { target: { value: "draft A" } });
@@ -2855,7 +2913,7 @@ it("explains working-file precedence and links a confirmed commit to its exact H
   const original = bridge.request;
   const oid = "a".repeat(40);
   bridge.request = async (request) =>
-    request.kind === "propose"
+    request.kind === "execute_reviewed_operation"
       ? {
           kind: "executed",
           value: {
@@ -2879,6 +2937,7 @@ it("explains working-file precedence and links a confirmed commit to its exact H
   await userEvent.click(
     screen.getByRole("button", { name: "Review commit… · 1 file" }),
   );
+  await applyCommitReview();
   expect(await screen.findByText("Commit created.")).toBeVisible();
   expect(
     screen.getByText("Commit created.").closest(".operation-feedback"),
@@ -2905,7 +2964,8 @@ it.each([
     const { bridge } = fake(true);
     const original = bridge.request;
     bridge.request = async (request) =>
-      request.kind === "propose"
+      request.kind === "execute_reviewed_operation" ||
+      (request.kind === "propose" && request.request.kind !== "commit")
         ? {
             kind: "executed",
             value: {
@@ -2935,6 +2995,7 @@ it.each([
         name: kind === "stage" ? /^Stage selected/ : "Review commit… · 1 file",
       }),
     );
+    if (kind === "commit") await applyCommitReview();
     const dismiss = await screen.findByRole("button", {
       name: "Dismiss result",
     });
@@ -3367,7 +3428,7 @@ it.each(["complete", "cancelled_before_publication", "blocked"])(
     const { bridge, saved } = fake(true);
     const original = bridge.request;
     bridge.request = async (request) =>
-      request.kind === "propose"
+      request.kind === "execute_reviewed_operation"
         ? {
             kind: "executed",
             value: { result: { phase, published: phase === "complete" } },
@@ -3388,6 +3449,7 @@ it.each(["complete", "cancelled_before_publication", "blocked"])(
     await userEvent.click(
       screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
+    await applyCommitReview();
     if (phase === "complete") {
       expect(await screen.findByText("Commit created.")).toBeVisible();
       expect(screen.getByText("No file selected")).toBeVisible();
@@ -3446,7 +3508,7 @@ it.each(["cancelled_before_publication", "blocked"])(
     let attempts = 0;
     let finishRefresh: ((payload: Payload) => void) | undefined;
     bridge.request = async (request) => {
-      if (request.kind === "propose") {
+      if (request.kind === "execute_reviewed_operation") {
         requests.push(request);
         attempts++;
         return {
@@ -3483,6 +3545,7 @@ it.each(["cancelled_before_publication", "blocked"])(
     await userEvent.click(
       screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
+    await applyCommitReview();
     expect(await screen.findByText("File changed since review")).toBeVisible();
     expect(
       screen.getByText(/A selected file changed while you were reviewing it/),
@@ -3513,6 +3576,7 @@ it.each(["cancelled_before_publication", "blocked"])(
     await userEvent.click(
       screen.getByRole("button", { name: "Review commit… · 1 file" }),
     );
+    await applyCommitReview();
     await waitFor(() => expect(attempts).toBe(2));
     const proposals = requests.filter((r) => r.kind === "propose");
     expect(proposals[1]).toMatchObject({
@@ -3536,9 +3600,9 @@ it.each(["cancelled_before_publication", "blocked"])(
         await screen.findByText("Commit cancelled. No commit was created."),
       ).toBeVisible();
     expect(attempts).toBe(2);
-    expect(requests.some((r) => r.kind === "execute_reviewed_operation")).toBe(
-      false,
-    );
+    expect(
+      requests.filter((r) => r.kind === "execute_reviewed_operation"),
+    ).toHaveLength(2);
   },
 );
 
@@ -3546,7 +3610,7 @@ it("does not retry a commit when refresh finds its selected file is no longer ch
   const { bridge, requests } = fake(true);
   const original = bridge.request;
   bridge.request = async (request) => {
-    if (request.kind === "propose") {
+    if (request.kind === "execute_reviewed_operation") {
       requests.push(request);
       return {
         kind: "executed",
@@ -3579,6 +3643,7 @@ it("does not retry a commit when refresh finds its selected file is no longer ch
   await userEvent.click(
     screen.getByRole("button", { name: "Review commit… · 1 file" }),
   );
+  await applyCommitReview();
   await userEvent.click(
     await screen.findByRole("button", { name: "Refresh and review again" }),
   );
@@ -3624,3 +3689,287 @@ it("keeps the selected repository view when opening and switching repositories",
   await waitFor(() => expect(saved.at(-1)?.repository_view).toBe("changes"));
   expect(saved.at(-1)?.tabs.every((tab) => tab.view === "changes")).toBe(true);
 });
+
+it("checks upstreams at startup and refresh, retains dated success, and persists explicit failures", async () => {
+  const f = fake(true);
+  const original = f.bridge.request;
+  const entry = fixtureEntry("parent", "parent");
+  entry.status!.remotes = ["origin"];
+  entry.status!.tracking = {
+    reference: "refs/remotes/origin/main",
+    oid: null,
+    ahead: 0,
+    behind: 0,
+    comparison: "local_tracking_refs_only",
+    fetch_freshness: null,
+  };
+  const previous = {
+    upstream_tip: "a".repeat(40),
+    ahead: 0,
+    behind: 1,
+    observed_at_ms: 1000,
+    incoming: ["aaaaaaa Previous incoming"],
+    outgoing: [],
+  };
+  let finish: (payload: Payload) => void = () => {};
+  let checks = 0;
+  f.bridge.request = async (request): Promise<Payload> => {
+    if (request.kind === "load_state")
+      return {
+        kind: "state",
+        value: {
+          ...initialState,
+          upstream_checks: {
+            parent: {
+              generation: "generation",
+              checked: 1000,
+              error: null,
+              comparison: previous,
+            },
+          },
+        },
+      };
+    if (request.kind === "inventory" || request.kind === "scan")
+      return {
+        kind: "inventory",
+        value: {
+          entries: [entry, fixtureEntry("child", "child")],
+          monitor: { running: true, epoch: 1, watched: 2, degraded: null },
+        },
+      };
+    if (request.kind === "check_upstream") {
+      expect(request.worktree).toBe("parent");
+      checks++;
+      if (checks === 1)
+        return new Promise<Payload>((resolve) => {
+          finish = resolve;
+        });
+      throw new Error("SSH host configuration is incomplete");
+    }
+    return original(request);
+  };
+  render(<App bridge={f.bridge} />);
+  expect(await screen.findByText("Checking upstream…")).toBeVisible();
+  expect(
+    screen.getByText(/Last successful check: 0 ahead · 1 behind/),
+  ).toBeVisible();
+  expect(screen.queryByText("✓ Matches local tracking ref")).toBeNull();
+  await waitFor(() => expect(checks).toBe(1));
+  await act(async () =>
+    finish({
+      kind: "upstream_comparison",
+      value: { ...previous, behind: 3, observed_at_ms: 2000 },
+    }),
+  );
+  expect(await screen.findByText("↓ Behind 3")).toBeVisible();
+  expect(screen.getByText("Review 3 incoming commits")).toBeVisible();
+  await waitFor(() =>
+    expect(f.saved.at(-1)?.upstream_checks?.parent.comparison?.behind).toBe(3),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Refresh workspace" }),
+  );
+  expect(await screen.findByText("? Upstream check failed")).toBeVisible();
+  expect(
+    screen.getByText(/Last successful check: 0 ahead · 3 behind/),
+  ).toBeVisible();
+  expect(screen.queryByText("Review 3 incoming commits")).toBeNull();
+  await waitFor(() =>
+    expect(f.saved.at(-1)?.upstream_checks?.parent.error).toContain(
+      "SSH host configuration",
+    ),
+  );
+  expect(
+    f.saved.at(-1)?.upstream_checks?.parent.comparison?.observed_at_ms,
+  ).toBe(2000);
+  expect(checks).toBe(2);
+  expect(
+    f.requests.some((request) =>
+      ["review_pull", "execute_reviewed_operation"].includes(request.kind),
+    ),
+  ).toBe(false);
+});
+
+it.each([false, true])(
+  "shares checked sync state with the repository and visibly prepares update reviews (failure=%s)",
+  async (preparationFails) => {
+    const f = fake(true);
+    const original = f.bridge.request;
+    const entry = fixtureEntry("parent", "parent");
+    const target = { hex: "a".repeat(40), format: "sha1" as const };
+    entry.status!.remotes = ["origin"];
+    entry.status!.changes = [];
+    entry.status!.counts = {
+      staged: 0,
+      unstaged: 0,
+      untracked: 0,
+      conflicted: 0,
+    };
+    entry.status!.tracking = {
+      reference: "refs/remotes/origin/main",
+      oid: { hex: "b".repeat(40), format: "sha1" },
+      ahead: 0,
+      behind: 0,
+      comparison: "local_tracking_refs_only",
+      fetch_freshness: null,
+    };
+    const operations: Request[] = [];
+    f.bridge.request = async (request): Promise<Payload> => {
+      if (request.kind === "inventory" || request.kind === "scan")
+        return {
+          kind: "inventory",
+          value: {
+            entries: [entry],
+            monitor: { running: true, epoch: 1, watched: 1, degraded: null },
+          },
+        };
+      if (request.kind === "check_upstream")
+        return {
+          kind: "upstream_comparison",
+          value: {
+            upstream_tip: target.hex,
+            ahead: 0,
+            behind: 3,
+            observed_at_ms: 2000,
+            incoming: ["aaaaaaa Update README"],
+            outgoing: [],
+          },
+        };
+      if (request.kind === "fetch_captures")
+        return {
+          kind: "fetch_captures",
+          value: {
+            items: [
+              {
+                plan: {
+                  id: "capture",
+                  observation_id: "observed",
+                  expected_oid: target,
+                  workspace: "ws",
+                  worktree: "parent",
+                  metadata: entry.metadata,
+                  remote: "origin",
+                  reference: "refs/heads/main",
+                  destination: "https://example.invalid/repo.git",
+                  transport: "https",
+                  config_digest: "digest",
+                  generation: "generation",
+                  created_at_ms: 2000,
+                  tools: [],
+                  local_target: null,
+                  local_binding: null,
+                },
+                phase: "complete",
+                artifact: {
+                  bundle_digest: "digest",
+                  bundle_bytes: 10,
+                  object_count: 3,
+                  object_bytes: 10,
+                },
+                captured_at_ms: 2000,
+                issue: null,
+              },
+            ],
+            next: null,
+          },
+        };
+      if (
+        request.kind === "review_fetch_import" ||
+        request.kind === "review_pull"
+      ) {
+        operations.push(request);
+        if (preparationFails)
+          throw new Error(
+            "Download checksum changed. Refresh and review again.",
+          );
+        return {
+          kind: "review",
+          value: {
+            id: request.kind,
+            epoch: 1,
+            title:
+              request.kind === "review_pull"
+                ? "Review Pull"
+                : "Review downloaded updates",
+            summary:
+              "Review this exact update. Working files only change after the separate pull confirmation.",
+            content: "Technical binding",
+            operation:
+              request.kind === "review_pull" ? "pull" : "import_branch",
+            expires_at_ms: Date.now() + 60000,
+          },
+        };
+      }
+      if (request.kind === "execute_reviewed_operation") {
+        operations.push(request);
+        expect(request.operation).toBe("import_branch");
+        return { kind: "executed", value: { result: { phase: "complete" } } };
+      }
+      return original(request);
+    };
+    render(<App bridge={f.bridge} />);
+    await screen.findByText("↓ Behind 3");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "parent" }),
+    );
+    const sync = await screen.findByRole("region", {
+      name: "Repository sync status",
+    });
+    expect(within(sync).getByText("↓ Behind 3")).toBeVisible();
+    expect(
+      within(sync).getByText(
+        "Your main branch is missing 3 commits from origin/main.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      within(sync).getByRole("button", { name: "Review fast-forward pull…" }),
+    );
+    if (preparationFails) {
+      expect(await within(sync).findByRole("alert")).toHaveTextContent(
+        "Download checksum changed",
+      );
+      expect(
+        operations.some(
+          (request) => request.kind === "execute_reviewed_operation",
+        ),
+      ).toBe(false);
+      return;
+    }
+    const imported = await screen.findByRole("dialog", {
+      name: "Review downloaded updates",
+    });
+    expect(
+      operations.some(
+        (request) => request.kind === "execute_reviewed_operation",
+      ),
+    ).toBe(false);
+    await userEvent.click(
+      within(imported).getByRole("button", { name: "Import captured branch" }),
+    );
+    const pull = await screen.findByRole("dialog", { name: "Review Pull" });
+    expect(operations).toContainEqual({
+      kind: "review_pull",
+      workspace: "ws",
+      worktree: "parent",
+      expected_target: target.hex,
+    });
+    expect(
+      operations.filter(
+        (request) => request.kind === "execute_reviewed_operation",
+      ),
+    ).toHaveLength(1);
+    await userEvent.click(
+      within(pull).getByRole("button", { name: "Cancel review" }),
+    );
+    expect(await within(sync).findByRole("status")).toHaveTextContent(
+      "Pull review cancelled",
+    );
+    expect(
+      operations.some(
+        (request) =>
+          request.kind === "execute_reviewed_operation" &&
+          request.operation === "pull",
+      ),
+    ).toBe(false);
+  },
+);

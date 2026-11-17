@@ -1,3 +1,4 @@
+import { RepositoryRemoteStatus } from "./RepositoryRemoteStatus";
 import type {
   Inspection,
   ObservationPage,
@@ -46,26 +47,22 @@ export function RemoteConnections({
             <dd>{report.remotes.length}</dd>
           </div>
           <div>
-            <dt>Local tracking comparison</dt>
+            <dt>Sync with server</dt>
             <dd>
-              {snapshot?.tracking?.ahead != null &&
-              snapshot.tracking.behind != null
-                ? `${snapshot.tracking.ahead} ahead · ${snapshot.tracking.behind} behind`
-                : "Unavailable"}
-              {snapshot?.tracking && (
-                <p className="muted">
-                  {text(snapshot.tracking.reference)} · inspected{" "}
-                  {new Date(snapshot.observed_at_ms).toLocaleString()}
-                </p>
-              )}
+              <RepositoryRemoteStatus
+                snapshot={snapshot}
+                compact
+                showDetails={false}
+              />
             </dd>
           </div>
         </dl>
         <p className="muted">
           Local configuration inspected{" "}
-          <time>{new Date(report.observed_at_ms).toLocaleString()}</time>.
-          Tracking comparisons use local information; refreshing this page does
-          not contact a server.
+          <time>{new Date(report.observed_at_ms).toLocaleString()}</time>. Sync
+          status uses the latest workspace upstream check, shown with its date.
+          Refresh workspace to check the server again; Refresh remotes reloads
+          local connection settings.
         </p>
         {report.remotes.length === 0 && (
           <div className="remote-empty">

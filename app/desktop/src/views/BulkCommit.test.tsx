@@ -1119,3 +1119,21 @@ it("excludes a legacy Global section while sharing is disabled", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Cancel review" }));
 });
+
+it("collapses the repository chooser while keeping its readiness summary visible", async () => {
+  setup();
+  const details = screen.getByLabelText("Selected repositories");
+  const summary = within(details).getByText("Repositories").closest("summary")!;
+  expect(details).toHaveAttribute("open");
+  expect(summary).toHaveTextContent("2 selected · 1 ready · 1 need attention");
+  await userEvent.click(summary);
+  expect(details).not.toHaveAttribute("open");
+  expect(screen.getByLabelText("Find a repository")).not.toBeVisible();
+  expect(summary).toBeVisible();
+  await userEvent.click(summary);
+  expect(screen.getByLabelText("Find a repository")).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Clear selection" }),
+  );
+  expect(summary).toHaveTextContent("0 selected · 0 ready · 0 need attention");
+});

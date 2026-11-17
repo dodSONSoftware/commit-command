@@ -1,15 +1,14 @@
-feat: add upstream reviews and optional shared AI commit drafts
+feat: add explicit commit reviews and persistent upstream status
 
-[0.5.0] Brass Ferret
+[0.6.0] Copper Ferret
 
-- AI: Generate local repository drafts and optional shared overviews using Git-derived change metadata and stale-source checks
-- Overview: Check configured upstreams, display incoming and outgoing commits, and review fast-forward pulls against observed targets
-- Desktop: Fix page scrolling, dock attention and review areas, compact Bulk Commit cards, and move repository history into troubleshooting
-- Preferences: Persist independent editor sizes and keep Settings scale stable while previewing application zoom
-- Presentation: Synchronize page-wide shine, update application icons and banners, and clarify the About description
-- Tests: Cover revised AI, recovery, sync review, preferences and shine behavior and repair UI validation expectations
-- VERSION: Increment from 0.4.0 to 0.5.0
-- README.md: Update Brass Ferret release information
-- CHANGELOG.md: Record the 0.5.0 changes while preserving earlier releases
+- commits: Require an interstitial review and explicit execution for single-repository commits; preserve drafts and changes on cancellation
+- upstreams: Check servers on startup and refresh, persist dated last-known results, and keep failures visible
+- remotes: Share sync status across repository views and guide downloads, imports and fast-forward pulls through separate reviews
+- desktop: Compact Bulk Commit controls, make repository selection collapsible, align Tree selection and tab hover styling, and emphasize readiness text
+- tests: Cover commit confirmation and cancellation, upstream persistence, reviewed update flows and compact controls; regenerate IPC contracts and resolve Clippy warnings
+- VERSION: Increment version from 0.5.0 to 0.6.0
+- README.md: Update Copper Ferret release information
+- CHANGELOG.md: Record the 0.6.0 changes while preserving earlier release notes
 
 developed by Randel Dodson and AI
