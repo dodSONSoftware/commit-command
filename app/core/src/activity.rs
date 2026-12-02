@@ -44,6 +44,22 @@ pub fn query(
     inspection::read(repo, options, |s| {
         let refs = s.refs()?;
         let mut tips = match &scope {
+            HistoryScope::AllReferences => refs
+                .iter()
+                .filter(|r| {
+                    ["refs/heads/", "refs/remotes/", "refs/tags/"]
+                        .iter()
+                        .any(|prefix| r.name.starts_with(prefix))
+                })
+                .filter_map(|r| {
+                    if r.object_type == "commit" {
+                        Some(r.oid.clone())
+                    } else {
+                        r.peeled.clone()
+                    }
+                })
+                .chain(s.head()?)
+                .collect::<Vec<_>>(),
             HistoryScope::LocalBranches => refs
                 .iter()
                 .filter(|r| r.name.starts_with("refs/heads/"))

@@ -4,12 +4,14 @@ export function RepositoryRemoteStatus({
   snapshot,
   compact = false,
   onPull,
+  onConfigureAuthentication,
   pullDisabled,
   showDetails = true,
   expanded = false,
 }: {
   snapshot?: Snapshot | null;
   compact?: boolean;
+  onConfigureAuthentication?: (trigger: HTMLButtonElement) => void;
   onPull?: () => void;
   pullDisabled?: boolean;
   showDetails?: boolean;
@@ -71,6 +73,28 @@ export function RepositoryRemoteStatus({
             ? `Last known · ${comparisonLabel}`
             : comparisonLabel
       : comparisonLabel;
+  // Persisted checks from earlier desktop versions carry only the Core error text.
+  const missingSshProfile =
+    known &&
+    !noRemotes &&
+    tracking &&
+    !checking &&
+    error?.endsWith(
+      "SSH requires an explicit host-selected known-hosts file, public identity and agent socket",
+    );
+  const repair =
+    known &&
+    !noRemotes &&
+    tracking &&
+    !checking &&
+    error?.match(
+      /The (SSH agent socket|known-hosts file|public identity file) is missing\./,
+    );
+  const setupLabel = missingSshProfile
+    ? "SSH profile required"
+    : repair
+      ? `Missing ${repair[1]}`
+      : null;
   const tone =
     checking ||
     stale ||
@@ -114,7 +138,22 @@ export function RepositoryRemoteStatus({
       : null;
   return (
     <div className="remote-status">
-      <span className={`badge ${tone} sync-${state}`}>{label}</span>
+      {snapshot?.upstreamCheckRunning === true && (
+        <span className="workspace-spinner sync-spinner" aria-hidden="true" />
+      )}
+      {setupLabel && onConfigureAuthentication ? (
+        <button
+          type="button"
+          className="badge sync-unknown"
+          onClick={(event) => onConfigureAuthentication(event.currentTarget)}
+        >
+          {setupLabel} · Configure authentication
+        </button>
+      ) : (
+        <span className={`badge ${tone} sync-${state}`}>
+          {setupLabel ?? label}
+        </span>
+      )}
       {showDetails &&
         checked &&
         !checking &&

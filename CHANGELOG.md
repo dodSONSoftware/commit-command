@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 - 2026-12-02
+
+- Explore commit ancestry across local branches, cached remote branches, tags and HEAD. Resize columns, search loaded commits and follow parent or child links.
+- Open SSH profile setup directly from a failed upstream check. Assign a profile to its remote and identify missing identity, known-hosts or agent socket paths.
+- Follow reviewed remote operations with progress, cancellation and error feedback. Workspace refresh now shows progress above the overview and beside sync indicators.
+- Remove a repository from a bulk commit directly from its review card.
+
 ## 0.6.1 - 2026-11-17
 
 - Align the desktop npm, Cargo, Tauri and lockfile versions with the root VERSION so About and macOS bundle metadata report the same release.

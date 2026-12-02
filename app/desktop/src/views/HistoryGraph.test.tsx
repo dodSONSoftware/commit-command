@@ -1,3 +1,4 @@
+import { layoutPage } from "./historyLayout";
 import { useState } from "react";
 import {
   cleanup,
@@ -29,7 +30,7 @@ it("draws only real parent edges and no synthetic incoming edge for a new tip", 
       row={{ commit, lane: 0, tip: true, before: [oid], after: [parent] }}
     />,
   );
-  expect(container.querySelectorAll("line")).toHaveLength(1);
+  expect(container.querySelectorAll("path")).toHaveLength(1);
   expect(container.querySelectorAll("circle")).toHaveLength(1);
 });
 it("renders real commit selection and keeps large loaded histories virtualized", async () => {
@@ -74,11 +75,13 @@ it("renders real commit selection and keeps large loaded histories virtualized",
     />,
   );
   const rows = await screen.findAllByRole("button", { name: /Graph commit/ });
+  expect(screen.getByText("Description")).toBeVisible();
+  expect(screen.getByText("Author")).toBeVisible();
   expect(rows.length).toBeLessThan(100);
   fireEvent.click(rows[0]);
   expect(onSelect).toHaveBeenCalledWith("0".repeat(40));
   fireEvent.scroll(screen.getByLabelText("Commit graph"), {
-    target: { scrollTop: 64 * 80 },
+    target: { scrollTop: 34 * 80 },
   });
   const lastRows = screen.getAllByRole("button", { name: /Graph commit/ });
   fireEvent.click(lastRows.at(-1)!);
@@ -157,4 +160,45 @@ it("navigates to virtualized commits with End and keeps keyboard focus on the se
       rows[0].commit.oid.hex,
     ),
   );
+});
+
+it("carries octopus merge paths and their colors through every page split", () => {
+  const ids = ["merge", "one", "two", "three", "root"].map((hex) => ({
+    ...oid,
+    hex,
+  }));
+  const row = (
+    at: number,
+    parents: number[],
+    lane: number,
+    before: number[],
+    after: number[],
+  ) => ({
+    commit: { ...commit, oid: ids[at], parents: parents.map((i) => ids[i]) },
+    lane,
+    tip: at === 0,
+    before: before.map((i) => ids[i]),
+    after: after.map((i) => ids[i]),
+  });
+  const rows = [
+    row(0, [1, 2, 3], 0, [0], [1, 2, 3]),
+    row(1, [4], 0, [1, 2, 3], [4, 2, 3]),
+    row(2, [4], 1, [4, 2, 3], [4, 3]),
+    row(3, [4], 1, [4, 3], [4]),
+    row(4, [], 0, [4], []),
+  ];
+  const all = layoutPage(rows);
+  expect(all.drawings[0].segments.map((s) => [s.parentIndex, s.to])).toEqual([
+    [0, 0],
+    [1, 1],
+    [2, 2],
+  ]);
+  expect(all.drawings[2].segments.find((s) => s.part === "parent")?.color).toBe(
+    all.drawings[4].color,
+  );
+  for (let split = 1; split < rows.length; split++) {
+    const first = layoutPage(rows.slice(0, split));
+    const next = layoutPage(rows.slice(split), new Set(), first.checkpoint);
+    expect([...first.drawings, ...next.drawings]).toEqual(all.drawings);
+  }
 });

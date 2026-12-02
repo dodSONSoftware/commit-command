@@ -2,15 +2,17 @@ export function RepositoryPaneDivider({
   label,
   value,
   fromRight = false,
+  maximum = 40,
   onChange,
 }: {
   label: string;
   value: number;
   fromRight?: boolean;
+  maximum?: number;
   onChange: (value: number) => void;
 }) {
   const resize = (next: number) =>
-    onChange(Math.max(20, Math.min(40, Math.round(next))));
+    onChange(Math.max(20, Math.min(maximum, Math.round(next))));
   return (
     <div
       className={`repository-pane-divider${fromRight ? " composer-divider" : ""}`}
@@ -19,7 +21,7 @@ export function RepositoryPaneDivider({
       aria-label={label}
       aria-orientation="vertical"
       aria-valuemin={20}
-      aria-valuemax={40}
+      aria-valuemax={maximum}
       aria-valuenow={value}
       aria-valuetext={`${value} percent`}
       onPointerDown={(event) => {
@@ -49,7 +51,7 @@ export function RepositoryPaneDivider({
           event.key === "Home"
             ? 20
             : event.key === "End"
-              ? 40
+              ? maximum
               : value +
                 (event.key === "ArrowRight" ? 2 : -2) * (fromRight ? -1 : 1),
         );

@@ -140,12 +140,12 @@ impl Session<'_> {
     pub(crate) fn refs(&self) -> Result<Vec<Reference>> {
         let bytes = self.git(&[
             "for-each-ref",
-            "--format=%(objectname)%00%(objecttype)%00%(refname)%00%(upstream)%00%(*objectname)",
+            "--format=%(objectname)%00%(objecttype)%00%(refname)%00%(upstream)%00%(*objectname)%00%(*objecttype)",
         ])?;
         let mut result = Vec::new();
         for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
             let parts: Vec<_> = line.split(|b| *b == 0).collect();
-            if parts.len() != 5 {
+            if parts.len() != 6 {
                 return Err(data_error("Invalid reference record"));
             }
             let text = |value: &[u8]| {
@@ -160,7 +160,17 @@ impl Session<'_> {
                 } else {
                     Some(text(parts[3])?)
                 },
-                peeled: if parts[4].is_empty() {
+                peeled: if parts[5] == b"tag" {
+                    let target = format!("{}^{{}}", text(parts[0])?);
+                    if output_text(self.git(&["cat-file", "-t", &target])?)? == "commit" {
+                        Some(ObjectId::parse(
+                            &output_text(self.git(&["rev-parse", "--verify", &target])?)?,
+                            &self.format,
+                        )?)
+                    } else {
+                        None
+                    }
+                } else if parts[5] != b"commit" {
                     None
                 } else {
                     Some(ObjectId::parse(&text(parts[4])?, &self.format)?)

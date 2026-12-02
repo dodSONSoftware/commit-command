@@ -2283,6 +2283,32 @@ footer button {
   border-bottom: 1px solid var(--line);
   margin: 0;
 }
+.workspace-update-notice.warning-shine {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 2.5rem;
+  padding-inline: 30px;
+  background: linear-gradient(100deg, #f4c55e, #ffe29a);
+  color: #392908;
+  font-size: 1.15rem;
+  font-weight: 700;
+  box-shadow: inset 0 -1px 0 #bc892e;
+}
+.workspace-update-notice.warning-shine::after {
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    #fff6 50%,
+    transparent 70%
+  );
+}
+.workspace-spinner.sync-spinner {
+  width: 0.85em;
+  height: 0.85em;
+  margin-inline-end: 0.4em;
+  vertical-align: middle;
+}
 .overview-heading h1 {
   margin-bottom: 6px;
 }
@@ -3615,12 +3641,89 @@ footer button {
   min-width: 0;
 }
 
-.remote-authentication {
-  margin-block: 20px;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+dialog.remote-authentication {
+  margin: auto;
+  box-sizing: border-box;
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 3rem);
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 1.75rem);
+  color: var(--text);
   background: var(--panel);
+  border: 1px solid var(--control-line);
+  border-radius: 16px;
+  box-shadow: 0 24px 80px #0005;
+}
+.remote-authentication::backdrop {
+  background: rgb(9 16 26 / 60%);
+}
+.remote-authentication .activity-header {
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.remote-authentication .activity-header h3 {
+  font-size: 1.35rem;
+  margin: 0;
+}
+.auth-destination {
+  display: block;
+  margin: 0.85rem 0 1.25rem;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.88em;
+}
+.auth-task,
+.auth-editor {
+  display: grid;
+  gap: 0.85rem;
+  background: var(--panel2);
+  padding: 1.15rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.auth-task h4,
+.auth-task p,
+.auth-editor h4,
+.auth-error p {
+  margin: 0;
+}
+.auth-task > button {
+  justify-self: start;
+}
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.auth-editor form,
+.auth-editor label,
+.auth-task label {
+  display: grid;
+  gap: 0.4rem;
+}
+.auth-editor form {
+  gap: 0.85rem;
+}
+.auth-editor small {
+  color: var(--muted);
+}
+.auth-editor button {
+  justify-self: start;
+}
+.auth-editor input,
+.auth-task select,
+.auth-editor select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.auth-error {
+  border-inline-start: 3px solid var(--red);
+  padding: 0.75rem 1rem;
+  background: var(--panel2);
+  margin-bottom: 0.85rem;
+  overflow-wrap: anywhere;
 }
 .remote-inspector .activity-filters {
   align-items: start;
@@ -4411,10 +4514,24 @@ button.warning-shine:disabled {
 }
 
 .bulk-commit .bulk-repository {
+  position: relative;
   padding: 10px 14px 12px;
   margin-block: 14px;
 }
+.bulk-repository > .bulk-uncheck {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0.65rem;
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  font-size: 1.25rem;
+  line-height: 1;
+}
 .bulk-repository > .repository-folder-link {
+  max-width: calc(100% - 2.5rem);
   margin-bottom: 4px;
 }
 .bulk-repository > p {
@@ -4603,4 +4720,166 @@ button.warning-shine:disabled {
 .review-summary {
   white-space: pre-line;
   line-height: 1.6;
+}
+
+.remote-tasks .remote-task-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.5rem;
+  margin: 0.9rem 0 1rem;
+}
+.remote-task-buttons button {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.75rem 0.9rem;
+  text-align: start;
+}
+.remote-task-buttons button small,
+.exchange-stage p {
+  color: var(--muted);
+}
+.remote-task-buttons button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--blue) 12%, var(--panel));
+}
+.exchange-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.55rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel2);
+}
+.exchange-stage > div {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.exchange-stage h4,
+.exchange-stage p {
+  margin: 0;
+}
+.exchange-stage h4 {
+  margin-bottom: 0.3rem;
+}
+.exchange-feedback {
+  padding: 0.7rem 1rem;
+  border-inline-start: 3px solid var(--blue);
+  background: var(--panel2);
+  overflow-wrap: anywhere;
+}
+.exchange-feedback.error {
+  border-color: var(--red);
+}
+
+.history-columns,
+.graph-viewport .commit-row {
+  display: grid;
+  grid-template-columns: inherit;
+  align-items: center;
+  gap: 0;
+  padding: 0;
+}
+.history-rows {
+  grid-template-columns: inherit;
+}
+.history-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel2);
+  border-bottom: 1px solid var(--line);
+  font-weight: 650;
+}
+.history-columns > span,
+.graph-viewport .commit-row > :not(svg) {
+  padding-inline: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph-viewport .commit-row-text {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+.commit-row .commit-decorations {
+  flex: none;
+  overflow: visible;
+}
+.commit-decorations:empty {
+  display: none;
+}
+.commit-decorations > span {
+  background: var(--panel2);
+  padding: 2px 5px;
+  border: 1px solid var(--control-line);
+  border-radius: 4px;
+}
+.commit-row time,
+.commit-row code {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.history-columns > span {
+  position: relative;
+}
+.history-resizer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 9px;
+  border-right: 1px solid var(--control-line);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.history-resizer:hover,
+.history-resizer:focus-visible {
+  background: var(--blue);
+}
+.graph-viewport .commit-row > .history-lanes {
+  padding: 0;
+  display: flex;
+}
+.graph-viewport .commit-row > .commit-row-text {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.history-branches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.history-branches button[aria-pressed="true"] {
+  border-color: var(--blue);
+}
+.graph-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: end;
+  margin: 8px 0;
+}
+.graph-tools label {
+  margin: 0;
+}
+.graph-legend {
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+.graph-match .commit-row-text strong {
+  text-decoration: underline var(--yellow) 2px;
+}
+@media (forced-colors: active) {
+  .commit-graph path,
+  .commit-graph circle {
+    stroke: CanvasText;
+  }
 }

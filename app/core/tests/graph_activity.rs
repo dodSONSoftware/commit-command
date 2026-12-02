@@ -96,6 +96,7 @@ fn graph_uses_actual_merge_parents_and_preserves_lanes_across_pages_without_writ
     f.git(&["add", "main.txt"]);
     f.git(&["commit", "-qm", "main"]);
     f.git(&["merge", "--no-ff", "-qm", "merge", "side"]);
+    f.git(&["branch", "-d", "side"]);
     f.git(&["tag", "-a", "v1", "-m", "release"]);
     let raw = f.git(&["rev-list", "--parents", "--branches"]);
     let expected: BTreeMap<_, _> = String::from_utf8(raw)
@@ -363,8 +364,21 @@ fn activity_does_not_prune_recent_ancestors_behind_older_committer_dates() {
 fn shallow_activity_never_claims_complete_coverage() {
     let f = Fixture::new();
     f.commit_file();
+    f.git(&["commit", "--allow-empty", "-qm", "cutoff"]);
     let head = f.git(&["rev-parse", "HEAD"]);
     fs::write(f.repo.join(".git/shallow"), head).unwrap();
+    let graph = graph::page(
+        &f.repo,
+        HistoryScope::AllReferences,
+        100,
+        None,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(graph.rows.len(), 1);
+    assert_eq!(graph.rows[0].commit.parents.len(), 1);
+    assert!(graph.rows[0].after.is_empty());
+    assert!(graph.shallow_boundaries.contains(&graph.rows[0].commit.oid));
     let before = tree_bytes(&f.repo);
     let at = String::from_utf8(f.git(&["show", "-s", "--format=%ct", "HEAD"]))
         .unwrap()
@@ -383,4 +397,41 @@ fn shallow_activity_never_claims_complete_coverage() {
     assert!(!page.complete);
     assert_eq!(page.commits.len(), 1);
     assert_eq!(tree_bytes(&f.repo), before);
+}
+
+#[test]
+fn all_references_include_detached_head_remote_and_nested_commit_tags_once() {
+    let f = Fixture::new();
+    f.commit_file();
+    f.git(&["checkout", "--detach", "-q"]);
+    f.git(&["commit", "-qm", "tag only", "--allow-empty"]);
+    f.git(&["tag", "-am", "inner", "inner"]);
+    f.git(&["tag", "-am", "outer", "outer", "inner"]);
+    f.git(&["tag", "-am", "tree", "snapshot", "HEAD^{tree}"]);
+    f.git(&["checkout", "--detach", "-q", "main"]);
+    f.git(&["commit", "-qm", "remote only", "--allow-empty"]);
+    f.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    f.git(&["checkout", "--detach", "-q", "main"]);
+    f.git(&["commit", "-qm", "detached only", "--allow-empty"]);
+    let all = graph::page(
+        &f.repo,
+        HistoryScope::AllReferences,
+        100,
+        None,
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(all.rows.len(), 4);
+    let target = |name: &str| {
+        all.references
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap()
+            .peeled
+            .as_ref()
+    };
+    assert!(target("refs/tags/inner").is_some());
+    assert_eq!(target("refs/tags/inner"), target("refs/tags/outer"));
+    assert!(target("refs/tags/snapshot").is_none());
+    assert!(all.rows.last().unwrap().after.is_empty());
 }

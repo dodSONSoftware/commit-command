@@ -1009,6 +1009,16 @@ it("combines selection, branch, counts and readiness in a single card per reposi
   fireEvent.click(within(picker).getByRole("button", { name: "Select alpha" }));
   expect(f.setSelected).toHaveBeenLastCalledWith(["b"]);
 });
+it("unchecks one repository from its message card and updates the picker", () => {
+  const f = setup();
+  fireEvent.click(screen.getByRole("button", { name: "Uncheck alpha" }));
+  expect(f.setSelected).toHaveBeenLastCalledWith(["b"]);
+  expect(screen.getByRole("button", { name: "Select alpha" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect(screen.queryByRole("button", { name: "Uncheck alpha" })).toBeNull();
+});
 it("allows removing a selected repository that is missing from the inventory", () => {
   const f = setup({ selected: ["missing"], entries: [] });
   const missing = screen.getByRole("button", {

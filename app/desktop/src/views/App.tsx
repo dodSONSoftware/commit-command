@@ -110,6 +110,18 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const [checkingUpstreams, setCheckingUpstreams] = useState<
     Record<string, string>
   >({});
+  const [authenticationTarget, setAuthenticationTarget] = useState<{
+    workspace: string;
+    worktree: string;
+  } | null>(null);
+  if (
+    authenticationTarget &&
+    (authenticationTarget.workspace !== workspace ||
+      authenticationTarget.worktree !== nav.active_tab ||
+      repositoryView(nav) !== "remotes")
+  )
+    setAuthenticationTarget(null);
+  const [activeUpstream, setActiveUpstream] = useState<string | null>(null);
   const upstreamSequence = useRef(0);
   const [syncAction, setSyncAction] = useState<{
     workspace: string;
@@ -141,6 +153,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               ? syncAction.error
               : false,
           upstreamChecking: checking,
+          upstreamCheckRunning: checking && activeUpstream === entry.id,
           upstreamStale: !!result && !current,
           upstreamTip:
             current && !result?.error ? comparison?.upstream_tip : undefined,
@@ -416,7 +429,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     [bridge, setNav],
   );
   const checkUpstreams = useCallback(
-    async (ws: string) => {
+    async (ws: string, worktree?: string) => {
       const sequence = ++upstreamSequence.current;
       let recorded: StoredWorktree[];
       try {
@@ -428,6 +441,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       }
       const candidates = recorded.filter(
         (entry) =>
+          (!worktree || entry.id === worktree) &&
           !entry.superseded_by &&
           entry.availability === "available" &&
           entry.status?.tracking,
@@ -441,6 +455,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         for (const entry of candidates) {
           if (context.current !== ws || upstreamSequence.current !== sequence)
             break;
+          setActiveUpstream(entry.id);
           const generation = entry.status!.generation;
           let comparison: UpstreamComparison | undefined;
           let error: string | null = null;
@@ -481,8 +496,10 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           });
         }
       } finally {
-        if (context.current === ws && upstreamSequence.current === sequence)
+        if (context.current === ws && upstreamSequence.current === sequence) {
+          setActiveUpstream(null);
           setCheckingUpstreams({});
+        }
       }
     },
     [bridge, inventory, setNav],
@@ -1089,6 +1106,13 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     );
   const { review: reviewOverview, reviewDialog: overviewDialog } =
     useOperationReview(bridge, workspace ?? "");
+  function configureAuthentication(entry: StoredWorktree) {
+    if (!workspace) return;
+    setAuthenticationTarget({ workspace, worktree: entry.id });
+    setNav((current) =>
+      updateTab(openTab(current, entry), entry.id, { view: "remotes" }),
+    );
+  }
   function reviewPull(entry: StoredWorktree) {
     if (!workspace) return;
     const ws = workspace;
@@ -1254,10 +1278,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     >
       {overviewDialog}
       {commitDialog}
-      <RefreshingOverlay
-        open={refreshingOverview}
-        label="Refreshing workspace"
-      />
       {loading && (
         <div className="workspace-loading" role="status" aria-live="polite">
           <span className="workspace-spinner" aria-hidden="true" />
@@ -1654,6 +1674,17 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           }}
         />
         <div className="workspace-column">
+          {overviewActive &&
+            refreshingOverview &&
+            !loading &&
+            !startupFailed && (
+              <div
+                role="status"
+                className="workspace-update-notice warning-shine"
+              >
+                Updating workspace…
+              </div>
+            )}
           {locationNeedsAttention && recoveryPanel("attention")}
           {workspace &&
             !startupFailed &&
@@ -2550,6 +2581,9 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                             )}
                             <td>
                               <RepositoryRemoteStatus
+                                onConfigureAuthentication={() =>
+                                  configureAuthentication(e)
+                                }
                                 onPull={() => reviewPull(e)}
                                 pullDisabled={pullDisabled}
                                 snapshot={e.status}
@@ -2602,6 +2636,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                     {buildTree(visible, root).map((node) => (
                       <Tree
                         key={node.key}
+                        configureAuthentication={configureAuthentication}
                         pull={reviewPull}
                         pullDisabled={pullDisabled}
                         node={node}
@@ -2627,6 +2662,17 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 entry={entry}
                 commitReviewing={commitReviewing}
                 commitExecuting={commitExecuting}
+                onConfigureAuthentication={() => configureAuthentication(entry)}
+                openUpstreamAuthentication={
+                  authenticationTarget?.worktree === entry.id &&
+                  authenticationTarget.workspace === workspace
+                }
+                onClearAuthenticationTarget={() =>
+                  setAuthenticationTarget(null)
+                }
+                onCheckUpstream={() =>
+                  act(() => checkUpstreams(workspace!, entry.id))
+                }
                 onReviewPull={() => reviewPull(entry)}
                 pullDisabled={pullDisabled}
                 onWorktreeChange={(updated) => {
@@ -2740,6 +2786,7 @@ function Metric({
   );
 }
 function Tree({
+  configureAuthentication,
   pull,
   pullDisabled,
   node,
@@ -2749,6 +2796,7 @@ function Tree({
   open,
   select,
 }: {
+  configureAuthentication: (entry: StoredWorktree) => void;
   pull: (entry: StoredWorktree) => void;
   pullDisabled: boolean;
   node: TreeNode;
@@ -2787,6 +2835,9 @@ function Tree({
               <RepositoryWorkingState entry={node.entry} />
               <RepositoryRemoteStatus
                 snapshot={node.entry.status}
+                onConfigureAuthentication={() =>
+                  configureAuthentication(node.entry!)
+                }
                 onPull={() => pull(node.entry!)}
                 pullDisabled={pullDisabled}
                 compact
@@ -2796,6 +2847,7 @@ function Tree({
           {node.children.map((n) => (
             <Tree
               key={n.key}
+              configureAuthentication={configureAuthentication}
               pull={pull}
               pullDisabled={pullDisabled}
               node={n}
@@ -2825,6 +2877,9 @@ function Tree({
           <RepositoryWorkingState entry={node.entry} />
           <RepositoryRemoteStatus
             snapshot={node.entry.status}
+            onConfigureAuthentication={() =>
+              configureAuthentication(node.entry!)
+            }
             onPull={() => pull(node.entry!)}
             pullDisabled={pullDisabled}
             compact
@@ -2837,6 +2892,10 @@ function Tree({
   );
 }
 function Repository({
+  onCheckUpstream,
+  onConfigureAuthentication,
+  openUpstreamAuthentication,
+  onClearAuthenticationTarget,
   commitReviewing,
   commitExecuting,
   onReviewPull,
@@ -2859,6 +2918,10 @@ function Repository({
 }: {
   commitReviewing: boolean;
   commitExecuting: boolean;
+  onConfigureAuthentication: () => void;
+  openUpstreamAuthentication: boolean;
+  onClearAuthenticationTarget: () => void;
+  onCheckUpstream: () => Promise<void>;
   onReviewPull: () => void;
   pullDisabled: boolean;
   bridge: Bridge;
@@ -2908,7 +2971,7 @@ function Repository({
     null,
   );
   const policy = policyOverride ?? "execute";
-  const [historyWidth, setHistoryWidth] = useState(35);
+  const [historyWidth, setHistoryWidth] = useState(68);
   const [signing, setSigning] = useState<"configured" | "unsigned">(
     "configured",
   );
@@ -3460,6 +3523,7 @@ function Repository({
         >
           <RepositoryRemoteStatus
             snapshot={entry.status}
+            onConfigureAuthentication={onConfigureAuthentication}
             onPull={onReviewPull}
             pullDisabled={pullDisabled}
             expanded
@@ -3537,6 +3601,9 @@ function Repository({
       >
         {currentView === "remotes" ? (
           <RemoteInspector
+            onCheckUpstream={onCheckUpstream}
+            openUpstreamAuthentication={openUpstreamAuthentication}
+            onClearAuthenticationTarget={onClearAuthenticationTarget}
             revision={resultsRevision}
             snapshot={entry.status}
             onOperationResults={onOperationResults}
@@ -4124,7 +4191,7 @@ function Repository({
             }}
           >
             <HistoryGraph
-              key={`${workspace}/${entry.id}/${tab.filter}/${historyRefresh}`}
+              key={`${workspace}/${entry.id}/${tab.filter}`}
               bridge={bridge}
               act={act}
               workspace={workspace}
@@ -4148,6 +4215,7 @@ function Repository({
             />
             <RepositoryPaneDivider
               label="History list width"
+              maximum={85}
               value={historyWidth}
               onChange={setHistoryWidth}
             />

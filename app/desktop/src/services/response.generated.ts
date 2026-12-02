@@ -462,6 +462,10 @@ export type ProfilePolicy =
  */
 export type HistoryScope =
   | {
+      kind: "all_references";
+      [k: string]: unknown;
+    }
+  | {
       kind: "local_branches";
       [k: string]: unknown;
     }

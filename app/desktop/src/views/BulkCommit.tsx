@@ -822,6 +822,17 @@ export function BulkCommit({
             return (
               <fieldset className="bulk-repository" key={id} disabled={locked}>
                 <legend>{name}</legend>
+                <button
+                  type="button"
+                  className="bulk-uncheck"
+                  aria-label={`Uncheck ${name}`}
+                  title={`Uncheck ${name}`}
+                  onClick={() =>
+                    setSelected(selected.filter((value) => value !== id))
+                  }
+                >
+                  ×
+                </button>
                 <FinderLink
                   bridge={bridge}
                   workspace={workspace}

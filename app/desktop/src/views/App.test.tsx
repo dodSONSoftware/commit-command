@@ -2787,7 +2787,7 @@ it("uses the shared workspace page header for Operation results and keeps worksp
     await screen.findByRole("button", { name: "Choose another workspace" }),
   ).toBeVisible();
 });
-it("blurs Overview immediately on Refresh workspace before the local scan completes", async () => {
+it("shows inline Overview refresh progress until the local scan completes", async () => {
   const { bridge } = fake();
   render(<App bridge={bridge} />);
   const refresh = await screen.findByRole("button", {
@@ -2803,16 +2803,15 @@ it("blurs Overview immediately on Refresh workspace before the local scan comple
         })
       : original(request, owner);
   fireEvent.click(refresh);
+  expect(screen.getByText("Updating workspace…")).toBeVisible();
   expect(
-    screen.getByRole("dialog", { name: "Refreshing workspace" }),
-  ).toHaveTextContent("Refreshing…");
+    screen.queryByRole("dialog", { name: "Refreshing workspace" }),
+  ).toBeNull();
   await waitFor(() => expect(finish).toBeDefined());
   const result = await original({ kind: "scan", workspace: "ws" });
   await act(async () => finish(result));
   await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: "Refreshing workspace" }),
-    ).toBeNull(),
+    expect(screen.queryByText("Updating workspace…")).toBeNull(),
   );
 });
 
@@ -3690,6 +3689,78 @@ it("keeps the selected repository view when opening and switching repositories",
   expect(saved.at(-1)?.tabs.every((tab) => tab.view === "changes")).toBe(true);
 });
 
+it("opens authentication for the failing repository's configured upstream from its sync pill", async () => {
+  const f = fake(true);
+  const original = f.bridge.request;
+  const entry = fixtureEntry("child", "parent/child");
+  entry.status!.remotes = ["origin", "team"];
+  entry.status!.tracking = {
+    reference: "refs/remotes/team/main",
+    comparison: "local_tracking_refs_only",
+  };
+  f.bridge.request = async (request): Promise<Payload> => {
+    if (request.kind === "inventory" || request.kind === "scan")
+      return {
+        kind: "inventory",
+        value: {
+          entries: [fixtureEntry("parent", "parent"), entry],
+          monitor: { running: true, epoch: 1, watched: 2, degraded: null },
+        },
+      };
+    if (request.kind === "check_upstream")
+      throw new Error(
+        "unsupported_repository_state: SSH requires an explicit host-selected known-hosts file, public identity and agent socket",
+      );
+    if (request.kind === "remotes") {
+      expect(request.worktree).toBe("child");
+      return {
+        kind: "remotes",
+        value: {
+          branch: "refs/heads/main",
+          upstream_remote: "team",
+          upstream_ref: "refs/heads/main",
+          config_digest: "d",
+          generation: "g",
+          observed_at_ms: 1,
+          credential_helper_configured: false,
+          ssh_command_configured: false,
+          proxy_configured: false,
+          tls_verification_disabled: false,
+          issues: [],
+          remotes: ["origin", "team"].map((name) => ({
+            name,
+            fetch: [],
+            push: [],
+            origins: [],
+            fetch_refspec_count: 0,
+            push_refspec_count: 0,
+            issues: [],
+          })),
+        },
+      };
+    }
+    return original(request);
+  };
+  render(<App bridge={f.bridge} />);
+  const pill = { name: "SSH profile required · Configure authentication" };
+  await userEvent.click(await screen.findByRole("button", pill));
+  const heading = await screen.findByRole("heading", {
+    name: "Authentication · team",
+  });
+  expect(heading).toHaveFocus();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Done configuring authentication" }),
+  );
+  await userEvent.click(
+    within(
+      screen.getByRole("region", { name: "Connection summary" }),
+    ).getByRole("button", pill),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Authentication · team" }),
+  ).toHaveFocus();
+});
+
 it("checks upstreams at startup and refresh, retains dated success, and persists explicit failures", async () => {
   const f = fake(true);
   const original = f.bridge.request;
@@ -3755,6 +3826,7 @@ it("checks upstreams at startup and refresh, retains dated success, and persists
   ).toBeVisible();
   expect(screen.queryByText("✓ Matches local tracking ref")).toBeNull();
   await waitFor(() => expect(checks).toBe(1));
+  expect(document.querySelector(".sync-spinner")).toBeVisible();
   await act(async () =>
     finish({
       kind: "upstream_comparison",

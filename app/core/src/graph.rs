@@ -28,7 +28,11 @@ pub struct Page {
     pub shallow_boundaries: Vec<ObjectId>,
     pub generation: String,
 }
-fn layout(commits: Vec<history::Commit>, lanes: &mut Vec<ObjectId>) -> Result<Vec<Row>> {
+fn layout(
+    commits: Vec<history::Commit>,
+    lanes: &mut Vec<ObjectId>,
+    shallow: &[ObjectId],
+) -> Result<Vec<Row>> {
     commits
         .into_iter()
         .map(|commit| {
@@ -49,7 +53,11 @@ fn layout(commits: Vec<history::Commit>, lanes: &mut Vec<ObjectId>) -> Result<Ve
             let before = lanes.clone();
             lanes.remove(lane);
             let mut insertion = lane;
-            for parent in &commit.parents {
+            for parent in commit
+                .parents
+                .iter()
+                .filter(|_| !shallow.contains(&commit.oid))
+            {
                 if !lanes.contains(parent) {
                     lanes.insert(insertion, parent.clone());
                     insertion += 1;
@@ -111,7 +119,7 @@ pub fn page(
             "Graph object format mismatch",
         ));
     }
-    let rows = layout(history.commits, &mut lanes)?;
+    let rows = layout(history.commits, &mut lanes, &history.shallow_boundaries)?;
     Ok(Page {
         rows,
         references: history.references,
@@ -119,4 +127,69 @@ pub fn page(
         shallow_boundaries: history.shallow_boundaries,
         generation: history.generation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ObjectFormat;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn generated_dags_preserve_the_exact_pending_parents_at_every_page_boundary() {
+        let id = |i: usize| ObjectId {
+            hex: format!("{i:040x}"),
+            format: ObjectFormat::Sha1,
+        };
+        let mut seed = 9157u32;
+        for _ in 0..32 {
+            let mut random = || {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 12) as usize
+            };
+            let commits: Vec<_> = (0..64)
+                .map(|i| {
+                    let mut parents = Vec::new();
+                    if i < 63 {
+                        for _ in 0..random() % 5 {
+                            let parent = id(i + 1 + random() % (63 - i));
+                            if !parents.contains(&parent) {
+                                parents.push(parent);
+                            }
+                        }
+                    }
+                    history::Commit {
+                        oid: id(i),
+                        tree: id(100),
+                        parents,
+                        author: vec![],
+                        committer: vec![],
+                        message: vec![],
+                        author_time: 0,
+                        committer_time: 0,
+                        encoding: None,
+                    }
+                })
+                .collect();
+            let all = layout(commits.clone(), &mut Vec::new(), &[]).unwrap();
+            let mut pending = BTreeSet::new();
+            for row in &all {
+                assert_eq!(row.tip, !pending.remove(&row.commit.oid.hex));
+                assert_eq!(row.before[row.lane], row.commit.oid);
+                pending.extend(row.commit.parents.iter().map(|id| id.hex.clone()));
+                assert_eq!(row.after.len(), pending.len());
+                assert!(row.after.iter().all(|id| pending.contains(&id.hex)));
+            }
+            assert!(pending.is_empty());
+            let mut lanes = Vec::new();
+            let mut paged = Vec::new();
+            for chunk in commits.chunks(1 + random() % 13) {
+                paged.extend(layout(chunk.to_vec(), &mut lanes, &[]).unwrap());
+            }
+            assert_eq!(
+                serde_json::to_value(all).unwrap(),
+                serde_json::to_value(paged).unwrap()
+            );
+        }
+    }
 }

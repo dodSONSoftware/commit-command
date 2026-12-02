@@ -41,6 +41,40 @@ type ReviewRequest = Extract<
   }
 >;
 
+const exchangeActions: Record<ReviewRequest["kind"], [string, string, string]> =
+  {
+    review_remote_observation: [
+      "Branch check",
+      "Checking the server branch…",
+      "Branch check complete. The saved check shows the commit found on the server.",
+    ],
+    review_fetch_capture: [
+      "Download",
+      "Downloading the reviewed commit…",
+      "Download complete. Review the import to update local tracking.",
+    ],
+    review_fetch_import: [
+      "Tracking update",
+      "Updating the local tracking branch…",
+      "Fetch complete. Local tracking is up to date with the imported commit.",
+    ],
+    review_pull: [
+      "Pull",
+      "Updating the local branch…",
+      "Pull complete. Your local branch is at the reviewed commit.",
+    ],
+    review_push_publication: [
+      "Push",
+      "Sending the reviewed commits…",
+      "Push complete. The reviewed commits were sent to the server.",
+    ],
+    review_upstream_setup: [
+      "Upstream setup",
+      "Saving the upstream configuration…",
+      "Upstream saved for this branch.",
+    ],
+  };
+
 function RemoteInspectorContent({
   bridge,
   workspace,
@@ -51,6 +85,9 @@ function RemoteInspectorContent({
   revision = 0,
   pushPlanning,
   snapshot,
+  onCheckUpstream,
+  openUpstreamAuthentication,
+  onClearAuthenticationTarget,
   onOperationResults,
 }: {
   bridge: Bridge;
@@ -62,6 +99,9 @@ function RemoteInspectorContent({
   revision?: number;
   pushPlanning?: ReactNode;
   snapshot?: Snapshot | null;
+  onCheckUpstream?: () => Promise<void>;
+  openUpstreamAuthentication?: boolean;
+  onClearAuthenticationTarget?: () => void;
   onOperationResults?: () => void;
 }) {
   const { review, reviewDialog } = useOperationReview(
@@ -83,15 +123,17 @@ function RemoteInspectorContent({
   const [task, setTask] = useState<Task>("check");
   const [remote, setRemote] = useState("");
   const [reference, setReference] = useState("");
-  const [authenticationRemote, setAuthenticationRemote] = useState<
+  const [selectedAuthenticationRemote, setAuthenticationRemote] = useState<
     string | null
   >(null);
   const [preview, setPreview] = useState<{
     context: string;
     value: PushPreview;
   } | null>(null);
+  const initializedTarget = useRef(false);
   const sequence = useRef(0);
   const previewSequence = useRef(0);
+  const authenticationDialog = useRef<HTMLDialogElement>(null);
   const authenticationHeading = useRef<HTMLHeadingElement>(null);
   const authenticationTrigger = useRef<HTMLButtonElement | null>(null);
   const previewContext = `${remote}:${reference}:${revision}`;
@@ -137,7 +179,19 @@ function RemoteInspectorContent({
       ]);
     if (request !== sequence.current) return;
     if (inspection.status === "fulfilled") {
-      setReport(inspection.value);
+      const config = inspection.value;
+      if (!initializedTarget.current) {
+        initializedTarget.current = true;
+        if (
+          config.upstream_remote &&
+          config.upstream_ref &&
+          config.remotes.some((r) => r.name === config.upstream_remote)
+        ) {
+          setRemote(config.upstream_remote);
+          setReference(config.upstream_ref);
+        }
+      }
+      setReport(config);
       setInspectionError("");
     } else
       setInspectionError(
@@ -173,9 +227,26 @@ function RemoteInspectorContent({
       ++previews.current;
     };
   }, [act, loadLocal, revision]);
+  const authenticationRemote = openUpstreamAuthentication
+    ? report?.upstream_remote
+    : selectedAuthenticationRemote;
   useEffect(() => {
-    if (authenticationRemote != null) authenticationHeading.current?.focus();
+    const dialog = authenticationDialog.current;
+    if (!dialog || !authenticationRemote) return;
+    dialog.showModal();
+    authenticationHeading.current?.focus();
+    return () => dialog.close();
   }, [authenticationRemote]);
+  function closeAuthentication() {
+    onClearAuthenticationTarget?.();
+    setAuthenticationRemote(null);
+    authenticationDialog.current?.close();
+    authenticationTrigger.current?.focus();
+    void act(loadLocal);
+  }
+  const destination = report?.remotes.find(
+    (item) => item.name === authenticationRemote,
+  )?.fetch[0];
   const locked = busy || loading;
   const remoteTasksUnavailable = !report?.remotes.length;
   const selectedRemote = report?.remotes.find((item) => item.name === remote);
@@ -209,16 +280,27 @@ function RemoteInspectorContent({
   );
   const currentPreview =
     preview?.context === previewContext ? preview.value : null;
+  const shortBranch = text(reference.replace(/^refs\/heads\//, ""));
+  const captureMatchesCheck =
+    !!currentCapture &&
+    currentCapture.plan.expected_oid.hex === currentCheck?.oid?.hex;
+  function clearTaskFeedback() {
+    setTaskError("");
+    setFeedback("");
+  }
   const runReview = (request: ReviewRequest) => {
     if (!enabled || locked) return;
     void act(async () => {
       setTaskError("");
-      setFeedback("");
+      const [action, progress, complete] = exchangeActions[request.kind];
+      setFeedback(`Preparing review · ${action}`);
       try {
-        const execution = await review(request);
+        const execution = await review(request, {
+          onExecuting: () => setFeedback(progress),
+        });
         await loadLocal();
         if (!execution) {
-          setFeedback("Review cancelled. No operation was started.");
+          setFeedback(`${action} cancelled. No operation was started.`);
         } else {
           const outcome = execution.outcome;
           const phase =
@@ -235,11 +317,12 @@ function RemoteInspectorContent({
               ? String(outcome.issue.message)
               : "";
           setFeedback(
-            `Operation result: ${phase}. Saved results refreshed below.`,
+            phase === "complete" && !issue ? complete : `${action} · ${phase}.`,
           );
           if (issue) setTaskError(issue);
         }
       } catch (error) {
+        setFeedback("");
         setTaskError(message(error));
       }
     });
@@ -260,6 +343,7 @@ function RemoteInspectorContent({
     }
     void act(async () => {
       setTaskError("");
+      setFeedback("Comparing outgoing commits…");
       try {
         const next = value(
           await bridge.request({
@@ -270,10 +354,17 @@ function RemoteInspectorContent({
           }),
           "push_preview",
         );
-        if (request === previewSequence.current)
+        if (request === previewSequence.current) {
           setPreview({ context, value: next });
+          setFeedback(
+            `Comparison ready · ${next.outgoing_count} outgoing commit${next.outgoing_count === 1 ? "" : "s"}.`,
+          );
+        }
       } catch (error) {
-        if (request === previewSequence.current) setTaskError(message(error));
+        if (request === previewSequence.current) {
+          setFeedback("");
+          setTaskError(message(error));
+        }
       }
     });
   };
@@ -334,34 +425,56 @@ function RemoteInspectorContent({
           settings={settings}
           authenticationError={authenticationError}
           onConfigure={(name, trigger) => {
+            onClearAuthenticationTarget?.();
             authenticationTrigger.current = trigger;
             setAuthenticationRemote(name);
           }}
         />
       )}
       {authenticationRemote != null && (
-        <section
+        <dialog
+          ref={authenticationDialog}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!busy) closeAuthentication();
+          }}
           className="remote-authentication"
-          aria-label="Configure remote authentication"
+          aria-labelledby="remote-auth-title"
         >
           <header className="activity-header">
-            <h3 ref={authenticationHeading} tabIndex={-1}>
+            <h3
+              id="remote-auth-title"
+              ref={authenticationHeading}
+              tabIndex={-1}
+            >
               Authentication · {text(authenticationRemote)}
             </h3>
             <button
+              aria-label="Done configuring authentication"
               disabled={busy}
-              onClick={() => {
-                setAuthenticationRemote(null);
-                authenticationTrigger.current?.focus();
-                void act(loadLocal);
-              }}
+              onClick={closeAuthentication}
             >
-              Done configuring authentication
+              Done
             </button>
           </header>
+          {destination && (
+            <code className="auth-destination">
+              {text(destination.display)}
+            </code>
+          )}
           <AuthenticationSettings
             key={authenticationRemote}
             initialRemote={authenticationRemote}
+            transport={destination?.transport}
+            onCheckUpstream={
+              authenticationRemote === report?.upstream_remote &&
+              onCheckUpstream
+                ? () => {
+                    closeAuthentication();
+                    void onCheckUpstream();
+                  }
+                : undefined
+            }
             bridge={bridge}
             workspace={workspace}
             worktree={worktree}
@@ -371,7 +484,7 @@ function RemoteInspectorContent({
             revision={revision}
             act={act}
           />
-        </section>
+        </dialog>
       )}
       {reviewDialog}
       <section
@@ -389,7 +502,7 @@ function RemoteInspectorContent({
           disabled={remoteTasksUnavailable}
           inert={remoteTasksUnavailable}
         >
-          <h3>Exchange work</h3>
+          <h3>Exchange with remote</h3>
           <div
             className="remote-task-buttons"
             role="group"
@@ -397,18 +510,25 @@ function RemoteInspectorContent({
           >
             {(
               [
-                ["check", "Check remote"],
-                ["fetch", "Fetch…"],
-                ["pull", "Pull…"],
-                ["push", "Push…"],
+                ["check", "Check remote", "Inspect the server branch"],
+                ["fetch", "Fetch…", "Download branch history"],
+                ["pull", "Pull…", "Update your local files"],
+                ["push", "Push…", "Send your commits"],
               ] as const
-            ).map(([name, label]) => (
+            ).map(([name, label, detail]) => (
               <button
                 key={name}
                 aria-pressed={task === name}
-                onClick={() => setTask(name)}
+                aria-label={label}
+                aria-describedby={`exchange-${name}-hint`}
+                disabled={locked}
+                onClick={() => {
+                  clearTaskFeedback();
+                  setTask(name);
+                }}
               >
-                {label}
+                <strong>{label.replace("…", "")}</strong>
+                <small id={`exchange-${name}-hint`}>{detail}</small>
               </button>
             ))}
           </div>
@@ -426,6 +546,7 @@ function RemoteInspectorContent({
                   value={remote}
                   disabled={locked}
                   onChange={(event) => {
+                    clearTaskFeedback();
                     setRemote(event.target.value);
                     setReference("");
                   }}
@@ -449,13 +570,14 @@ function RemoteInspectorContent({
                         : ""
                   }
                   disabled={locked || !selectedRemote}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    clearTaskFeedback();
                     setReference(
                       event.target.value === "manual"
                         ? "refs/heads/"
                         : event.target.value,
-                    )
-                  }
+                    );
+                  }}
                 >
                   <option value="">Choose a branch</option>
                   {knownBranches.map((ref) => (
@@ -486,146 +608,180 @@ function RemoteInspectorContent({
                     autoCapitalize="none"
                     spellCheck={false}
                     value={reference}
-                    onChange={(event) => setReference(event.target.value)}
+                    disabled={locked}
+                    onChange={(event) => {
+                      clearTaskFeedback();
+                      setReference(event.target.value);
+                    }}
                   />
                 </label>
               </details>
             </div>
           )}
-          {task !== "pull" && (
-            <>
-              {!selectedRemote || !branchValid ? (
-                <p>
-                  Choose a configured remote and branch to prepare a check.
-                  Known branches come from local configuration and saved checks.
-                </p>
-              ) : (
-                <p>
-                  Selected branch:{" "}
-                  <strong>
-                    {text(remote)} /{" "}
-                    {text(reference.replace(/^refs\/heads\//, ""))}
-                  </strong>
-                  . Every network operation requires a connection review.
-                </p>
-              )}
-              {reference && !branchValid && (
-                <p role="status">
-                  Enter a full branch reference beginning with refs/heads/ and a
-                  branch name.
-                </p>
-              )}
-              {currentCheck && (
-                <p>
-                  Last completed check for this selection:{" "}
-                  {currentCheck.observed_at_ms == null
-                    ? "time unknown"
-                    : new Date(
-                        currentCheck.observed_at_ms,
-                      ).toLocaleString()}{" "}
-                  · <code>{currentCheck.oid?.hex.slice(0, 12)}</code>. This is a
-                  past server observation.
-                </p>
-              )}
-              <button
-                disabled={!enabled || locked || !selectedRemote || !branchValid}
-                onClick={() =>
-                  runReview({
-                    kind: "review_remote_observation",
-                    workspace,
-                    worktree,
-                    remote,
-                    reference,
-                  })
-                }
-              >
-                Review remote check
-              </button>
-            </>
-          )}
-          {task === "check" && (
-            <p>
-              Checks the selected branch on the server. Local branches and
-              working files stay unchanged.
+          {feedback && (
+            <p className="exchange-feedback" role="status">
+              {feedback}
             </p>
           )}
+          {taskError && (
+            <p className="exchange-feedback error" role="alert">
+              {taskError}
+            </p>
+          )}
+          {task !== "pull" && (
+            <>
+              {(!selectedRemote || !branchValid) && (
+                <p className="muted">
+                  {reference && !branchValid
+                    ? "Enter a full branch reference beginning with refs/heads/ and a branch name."
+                    : "Choose a remote and branch to continue."}
+                </p>
+              )}
+              <div className="exchange-stage">
+                <div>
+                  <h4>
+                    {task === "fetch"
+                      ? "1 · Check the server branch"
+                      : "Check the server branch"}
+                  </h4>
+                  <p>
+                    {currentCheck ? (
+                      <>
+                        Last checked{" "}
+                        {currentCheck.observed_at_ms
+                          ? new Date(
+                              currentCheck.observed_at_ms,
+                            ).toLocaleString()
+                          : "at an unknown time"}{" "}
+                        · <code>{currentCheck.oid?.hex.slice(0, 12)}</code>
+                      </>
+                    ) : (
+                      "Read the latest commit ID from the server."
+                    )}
+                  </p>
+                </div>
+                <button
+                  className={!currentCheck || task === "check" ? "primary" : ""}
+                  disabled={
+                    !enabled || locked || !selectedRemote || !branchValid
+                  }
+                  onClick={() =>
+                    runReview({
+                      kind: "review_remote_observation",
+                      workspace,
+                      worktree,
+                      remote,
+                      reference,
+                    })
+                  }
+                >
+                  Review remote check
+                </button>
+              </div>
+            </>
+          )}
           {task === "fetch" && (
-            <div className="remote-fetch-steps">
-              <h4>Fetch in three reviewed steps</h4>
-              <ol>
-                <li>Check the branch above.</li>
-                <li>
-                  Download the observed commit. This does not update tracking
-                  refs.
-                </li>
-                <li>
-                  Import the captured branch to update local tracking
-                  information.
-                </li>
-              </ol>
-              <button
-                disabled={
-                  !enabled || locked || !selectedRemote || !currentCheck
-                }
-                onClick={() =>
-                  currentCheck &&
-                  runReview({
-                    kind: "review_fetch_capture",
-                    workspace,
-                    worktree,
-                    observation: currentCheck.plan.id,
-                  })
-                }
-              >
-                Review download
-              </button>
-              {!currentCheck && (
-                <p>
-                  A completed check with an existing commit is required before
-                  downloading.
-                </p>
-              )}
-              {currentCapture && (
-                <p>
-                  Available capture:{" "}
-                  <code>
-                    {currentCapture.plan.expected_oid.hex.slice(0, 12)}
-                  </code>{" "}
-                  ·{" "}
-                  {currentCapture.captured_at_ms == null
-                    ? "time unknown"
-                    : new Date(currentCapture.captured_at_ms).toLocaleString()}
-                  . The import review revalidates this saved capture.
-                </p>
-              )}
-              <button
-                disabled={
-                  !enabled || locked || !selectedRemote || !currentCapture
-                }
-                onClick={() =>
-                  currentCapture &&
-                  runReview({
-                    kind: "review_fetch_import",
-                    workspace,
-                    worktree,
-                    capture: currentCapture.plan.id,
-                  })
-                }
-              >
-                Review import
-              </button>
-              {!currentCapture && (
-                <p>A completed download is required before importing.</p>
-              )}
-            </div>
+            <>
+              <div className="exchange-stage">
+                <div>
+                  <h4>2 · Download branch history</h4>
+                  <p>
+                    {currentCapture ? (
+                      <>
+                        Saved download ·{" "}
+                        <code>
+                          {currentCapture.plan.expected_oid.hex.slice(0, 12)}
+                        </code>
+                        {currentCapture.captured_at_ms
+                          ? ` · ${new Date(currentCapture.captured_at_ms).toLocaleString()}`
+                          : ""}
+                        {currentCheck && !captureMatchesCheck
+                          ? ". The latest check found a different commit."
+                          : ""}
+                      </>
+                    ) : currentCheck ? (
+                      "Ready to download the checked commit."
+                    ) : (
+                      "Check the server branch first."
+                    )}
+                  </p>
+                </div>
+                <button
+                  className={
+                    currentCheck && !captureMatchesCheck ? "primary" : ""
+                  }
+                  disabled={
+                    !enabled || locked || !selectedRemote || !currentCheck
+                  }
+                  onClick={() =>
+                    currentCheck &&
+                    runReview({
+                      kind: "review_fetch_capture",
+                      workspace,
+                      worktree,
+                      observation: currentCheck.plan.id,
+                    })
+                  }
+                >
+                  Review download
+                </button>
+              </div>
+              <div className="exchange-stage">
+                <div>
+                  <h4>3 · Update local tracking</h4>
+                  <p>
+                    {currentCapture ? (
+                      <>
+                        Import{" "}
+                        <code>
+                          {currentCapture.plan.expected_oid.hex.slice(0, 12)}
+                        </code>{" "}
+                        into your local record of{" "}
+                        <strong>
+                          {text(remote)}/{shortBranch}
+                        </strong>
+                        . Your working files stay as they are.
+                      </>
+                    ) : (
+                      "Download the branch history to enable this step."
+                    )}
+                  </p>
+                </div>
+                <button
+                  className={captureMatchesCheck ? "primary" : ""}
+                  disabled={
+                    !enabled || locked || !selectedRemote || !currentCapture
+                  }
+                  onClick={() =>
+                    currentCapture &&
+                    runReview({
+                      kind: "review_fetch_import",
+                      workspace,
+                      worktree,
+                      capture: currentCapture.plan.id,
+                    })
+                  }
+                >
+                  Review import
+                </button>
+              </div>
+            </>
           )}
           {task === "pull" && (
-            <div>
-              <p>
-                Pull updates a clean local branch to its fetched upstream using
-                a reviewed fast-forward. Check, download, and import the
-                upstream branch first.
-              </p>
+            <div className="exchange-stage">
+              <div>
+                <h4>
+                  Update your local branch
+                  {report?.branch
+                    ? ` · ${text(report.branch.replace(/^refs\/heads\//, ""))}`
+                    : ""}
+                </h4>
+                <p>
+                  Pull updates a clean local branch to its fetched upstream
+                  using a reviewed fast-forward. Check, download, and import the
+                  upstream branch first.
+                </p>
+              </div>
               <button
                 disabled={
                   !enabled ||
@@ -659,11 +815,14 @@ function RemoteInspectorContent({
             </div>
           )}
           {task === "push" && (
-            <div>
-              <p>
-                Compare local commits with a saved branch check before reviewing
-                publication.
-              </p>
+            <div className="exchange-stage">
+              <div>
+                <h4>Inspect outgoing commits</h4>
+                <p>
+                  Compare local commits with a saved branch check before
+                  reviewing publication.
+                </p>
+              </div>
               <button
                 disabled={locked || !selectedRemote || !currentCheck}
                 onClick={() =>
@@ -680,7 +839,7 @@ function RemoteInspectorContent({
               )}
             </div>
           )}
-          {currentPreview && (
+          {task === "push" && currentPreview && (
             <div className="remote-current-preview">
               <PushPreviewResult preview={currentPreview} />
               {currentPreview.outgoing_gitlinks.length === 0 ? (
@@ -741,8 +900,7 @@ function RemoteInspectorContent({
             </div>
           )}
           {task === "push" && pushPlanning}
-          {feedback && <p role="status">{feedback}</p>}
-          {taskError && <p role="alert">{taskError}</p>}
+
           {onOperationResults && (
             <button onClick={onOperationResults}>View Operation results</button>
           )}

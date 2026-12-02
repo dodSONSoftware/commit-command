@@ -9,12 +9,12 @@ Authentication is explicit and per remote. GitFleet uses existing credential hel
 ## Configure a profile
 
 1. Open a repository’s **Remotes** tab. Its cards load local destinations automatically; check the actual URL and remote name.
-2. Open **Authentication profiles and assignments**. **Find local authentication tools** suggests the installed Git macOS Keychain helper, public-key filenames, known-hosts file and a usable advertised agent socket. Discovery does not query credentials/agent keys or select an account/profile automatically.
-3. Choose a method and a descriptive profile name. Use the suggestion selectors or native **Browse** buttons. Paths may also be entered explicitly; text correction is disabled so literal characters survive.
-4. For HTTPS, select the credential helper executable and enter the nonsecret Git account. An optional CA file selects private-server trust without changing the system trust store. Never enter a password or PAT into the account field.
-5. For SSH, select a verified known-hosts file, one public Ed25519 identity (`.pub`) and the agent socket. Load/unlock the matching private identity with your external agent's normal tools. GitFleet does not load it or infer a default identity.
-6. **Review profile settings**, inspect the exact stored change/tools, and approve the independent native dialog. Saving contacts no server, performs no credential lookup and grants no repository trust.
-7. Select the remote and saved profile, then **Review remote assignment**. Check the resolved URL/worktree in the independent review. Assignment is scoped to that worktree and remote; it is not inherited by other repositories/remotes.
+2. Click **Configure authentication** on the remote card or the SSH setup pill. The dialog shows the destination. If a compatible profile already exists, choose it and click **Review and assign profile**.
+3. For a new profile choose **Create SSH profile** (or **Create profile** for HTTPS). **Find local authentication tools** suggests available file and socket paths. Choose the ones used by this account.
+4. SSH uses a verified known-hosts file, a public Ed25519 identity and its agent socket. If the socket is missing, start the external agent holding the matching key. Edit the saved profile if its socket moved, then review and save the profile to bind the current socket.
+5. HTTPS uses a credential helper, a nonsecret Git account and an optional CA file for a private server.
+6. Choose **Review profile settings** and approve the profile change. Choose **Review and assign profile** and approve the destination. Each assignment applies to this worktree and remote.
+7. For the upstream remote, choose **Check upstream now** to test access and update the repository’s sync status. Saving the assignment alone only confirms that settings were stored.
 
 Each observation/download has its own review and native approval, showing destination, account/profile, helper/agent bindings and verification policy. Downloading and offline tracking-reference import have separate approvals. A past observation is not another lookup grant.
 

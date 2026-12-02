@@ -158,6 +158,7 @@ pub(crate) fn commits_in(s: &Session<'_>, ids: &[ObjectId]) -> Result<Vec<Commit
 #[cfg_attr(feature = "application-services", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", content = "reference", rename_all = "snake_case")]
 pub enum HistoryScope {
+    AllReferences,
     LocalBranches,
     Reference(String),
 }
@@ -223,6 +224,22 @@ pub fn page_with_options(
         }
         let references = s.refs()?;
         let mut tips = match &scope {
+            HistoryScope::AllReferences => references
+                .iter()
+                .filter(|r| {
+                    ["refs/heads/", "refs/remotes/", "refs/tags/"]
+                        .iter()
+                        .any(|prefix| r.name.starts_with(prefix))
+                })
+                .filter_map(|r| {
+                    if r.object_type == "commit" {
+                        Some(r.oid.clone())
+                    } else {
+                        r.peeled.clone()
+                    }
+                })
+                .chain(s.head()?)
+                .collect::<Vec<_>>(),
             HistoryScope::LocalBranches => references
                 .iter()
                 .filter(|r| r.name.starts_with("refs/heads/"))

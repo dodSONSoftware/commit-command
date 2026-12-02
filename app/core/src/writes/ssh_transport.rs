@@ -4,8 +4,14 @@ use crate::remote::{observation::ToolBinding, SshPolicy};
 use std::io::Read;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 
-fn path(value: &Path) -> Result<PathBuf> {
-    let value = fs::canonicalize(value)?;
+fn path(value: &Path, missing: &str) -> Result<PathBuf> {
+    let value = fs::canonicalize(value).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            fail(ErrorKind::Io, missing)
+        } else {
+            error.into()
+        }
+    })?;
     let text = value
         .to_str()
         .ok_or_else(|| unsupported("SSH policy paths require UTF-8"))?;
@@ -18,7 +24,12 @@ fn path(value: &Path) -> Result<PathBuf> {
     Ok(value)
 }
 fn policy_file(role: &str, value: &Path, limit: usize) -> Result<(ToolBinding, Vec<u8>)> {
-    let value = path(value)?;
+    let missing = if role == "ssh_known_hosts" {
+        "The known-hosts file is missing. Edit the SSH profile and choose the file containing the verified server key."
+    } else {
+        "The public identity file is missing. Edit the SSH profile and choose the Ed25519 public key registered with the server."
+    };
+    let value = path(value, missing)?;
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
@@ -114,7 +125,7 @@ pub(super) fn socket_binding(value: &Path) -> Result<ToolBinding> {
             "SSH agent socket path is too long or contains unsupported expansion syntax",
         ));
     }
-    let _canonical = path(value)?;
+    let _canonical = path(value, "The SSH agent socket is missing. Start the agent that holds this key, then review and save the SSH profile. If the socket moved, select its new path.")?;
     let meta = fs::symlink_metadata(value)?;
     if !meta.file_type().is_socket()
         || meta.uid() != unsafe { libc::geteuid() }
@@ -298,6 +309,14 @@ pub(super) fn snapshot(bindings: &[ToolBinding], home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_agent_identifies_the_resource_and_recovery() {
+        let missing = Path::new("/tmp").join(uuid::Uuid::new_v4().to_string());
+        let error = socket_binding(&missing).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Io);
+        assert!(error.to_string().contains("SSH agent socket is missing"));
+    }
+
     #[test]
     fn actual_ssh_configuration_disables_fallback_and_preserves_shell_quoted_paths() {
         let bindings = vec![

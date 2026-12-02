@@ -253,10 +253,10 @@ it("shows scoped assignments, a collapsed history and a direct keyboard-accessib
   });
   configure.focus();
   await userEvent.keyboard("{Enter}");
-  await screen.findByText("Assign a profile to this remote");
-  expect(screen.getByLabelText("Remote for authentication")).toHaveValue(
-    "origin",
-  );
+  expect(
+    await screen.findByRole("dialog", { name: "Authentication · origin" }),
+  ).toBeVisible();
+  expect(screen.queryByLabelText("Profile name")).toBeNull();
   expect(screen.getByLabelText("Authentication profile")).toHaveValue("right");
   fireEvent.click(
     screen.getByRole("button", { name: "Done configuring authentication" }),
@@ -308,7 +308,10 @@ it("requires existing checks and captures for Fetch, keeps download and import s
       }}
     />,
   );
-  await chooseBranch();
+  await screen.findByRole("region", { name: "Connection summary" });
+  expect(screen.getByLabelText("Branch", { selector: "select" })).toHaveValue(
+    "refs/heads/main",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Fetch…" }));
   fireEvent.click(screen.getByRole("button", { name: "Review download" }));
   await screen.findByRole("heading", { name: "Exact operation review" });
@@ -330,6 +333,11 @@ it("requires existing checks and captures for Fetch, keeps download and import s
       ),
     ).toHaveLength(2),
   );
+  expect(
+    await screen.findByText(
+      "Fetch complete. Local tracking is up to date with the imported commit.",
+    ),
+  ).toBeVisible();
   expect(request).toHaveBeenCalledWith({
     kind: "review_fetch_capture",
     workspace: "ws",

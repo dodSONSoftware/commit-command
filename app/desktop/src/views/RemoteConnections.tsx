@@ -23,6 +23,7 @@ export function RemoteConnections({
   authenticationError: string;
   onConfigure: (remote: string, trigger: HTMLButtonElement) => void;
 }) {
+  const upstream = report.upstream_remote;
   return (
     <>
       <section className="remote-summary" aria-label="Connection summary">
@@ -51,6 +52,11 @@ export function RemoteConnections({
             <dd>
               <RepositoryRemoteStatus
                 snapshot={snapshot}
+                onConfigureAuthentication={
+                  upstream
+                    ? (trigger) => onConfigure(upstream, trigger)
+                    : undefined
+                }
                 compact
                 showDetails={false}
               />

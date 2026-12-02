@@ -267,3 +267,101 @@ it("shows a newly saved profile without reopening authentication settings", asyn
   ).toBeInTheDocument();
   expect(screen.queryByText("No saved authentication profiles.")).toBeNull();
 });
+
+it("guides a saved SSH profile through agent recovery, assignment and a separate connection check", async () => {
+  const settings: Settings = {
+    revision: "one",
+    assignments: [],
+    profiles: [
+      {
+        id: "gitea",
+        name: "Gitea test",
+        tools: [],
+        policy: {
+          kind: "ssh",
+          known_hosts: "/fixture/known_hosts",
+          public_identity: "/fixture/test.pub",
+          agent_socket: "/fixture/agent.sock",
+        },
+      },
+    ],
+  };
+  const check = vi.fn();
+  let agentReady = false;
+  const request = vi.fn<Bridge["request"]>(async (r) => {
+    if (r.kind === "authentication_settings")
+      return {
+        kind: "authentication_settings",
+        value: structuredClone(settings),
+      };
+    if (r.kind === "review_authentication") {
+      if (r.change.kind === "save") agentReady = true;
+      if (r.change.kind === "assign") {
+        if (!agentReady)
+          throw new Error(
+            "io: The SSH agent socket is missing. Start the agent that holds this key, then review and save the SSH profile.",
+          );
+        settings.assignments = [
+          {
+            workspace: "ws",
+            worktree: "repo",
+            remote: "origin",
+            profile: "gitea",
+            destination: "ssh://git@localhost/repo.git",
+          },
+        ];
+      }
+      return { kind: "done" };
+    }
+    throw new Error("Unexpected request");
+  });
+  render(
+    <AuthenticationSettings
+      bridge={{
+        epoch: 1,
+        request,
+        capabilities: async () => ({ writes_enabled: true }),
+        writeStatus: async () => false,
+        pick: async () => null,
+        cancel: async () => {},
+      }}
+      workspace="ws"
+      worktree="repo"
+      remotes={["origin"]}
+      initialRemote="origin"
+      transport="ssh"
+      enabled
+      busy={false}
+      act={async (f) => f()}
+      onCheckUpstream={check}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByLabelText("Authentication profile")).toHaveValue(
+      "gitea",
+    ),
+  );
+  expect(screen.queryByLabelText("Credential helper executable")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Review and assign profile" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "/fixture/agent.sock",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit Gitea test" }));
+  expect(screen.getByLabelText(/SSH agent socket/)).toHaveValue(
+    "/fixture/agent.sock",
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Review profile settings" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review and assign profile" }),
+  );
+  const verify = await screen.findByRole("button", {
+    name: "Check upstream now",
+  });
+  expect(check).not.toHaveBeenCalled();
+  fireEvent.click(verify);
+  expect(check).toHaveBeenCalledOnce();
+});
