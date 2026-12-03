@@ -87,7 +87,6 @@ import {
 import { WorkspaceActivity } from "./WorkspaceActivity";
 import { HistoryGraph } from "./HistoryGraph";
 import { HistoryInspector } from "./HistoryInspector";
-import { bulkDefaults, bulkReadiness, effectiveBulkMessage } from "./bulkModel";
 import { BulkCommit } from "./BulkCommit";
 import { scanIsContinuing, WorkspaceScanStatus } from "./WorkspaceScanStatus";
 import { RepositoryIdentityRecovery } from "./RepositoryIdentityRecovery";
@@ -1042,14 +1041,10 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const selectedShown = visible.filter((entry) =>
     nav.selected.includes(entry.id),
   ).length;
-  const bulkNeedsAttention = nav.selected.length > 20 || nav.selected.some((id) =>
-    !bulkReadiness(
-      entries.find((entry) => entry.id === id),
-      bulkComposer.configurations[id] ?? bulkDefaults,
-      effectiveBulkMessage(id, nav.drafts[id] ?? "", bulkComposer),
-      entries,
-    ).ready
-  );
+  const checkingUpstreamCount = Object.values(checkingUpstreams).filter(
+    (target) => target === workspace,
+  ).length;
+  const repositoryActive = !showOperations && !showActivity && !showBulk;
   const hiddenSelected = nav.selected.length - selectedShown;
   function selectShown(selected: boolean) {
     const shown = new Set(visible.map((entry) => entry.id));
@@ -1478,11 +1473,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           style={{ width: nav.sidebar_width }}
         >
           <button
-            className={
-              !nav.active_tab && !showOperations && !showActivity && !showBulk
-                ? "nav-item chosen"
-                : "nav-item"
-            }
+            className={overviewActive ? "nav-item chosen" : "nav-item"}
+            aria-current={overviewActive ? "page" : undefined}
             onClick={() => {
               setNav({ ...nav, active_tab: null });
               setShowOperations(false);
@@ -1493,6 +1485,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             ▦ Workspace Overview
           </button>
           <button
+            aria-current={showOperations ? "page" : undefined}
             className={`nav-item ${showOperations ? "chosen" : ""}`}
             disabled={!workspace}
             onClick={() => void act(historyList)}
@@ -1500,6 +1493,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             ◷ Operation results
           </button>
           <button
+            aria-current={showActivity ? "page" : undefined}
             className={`nav-item ${showActivity ? "chosen" : ""}`}
             disabled={!workspace || busy}
             onClick={() => {
@@ -1511,6 +1505,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             Workspace Activity
           </button>
           <button
+            aria-current={showBulk ? "page" : undefined}
             className={`nav-item ${showBulk ? "chosen" : ""}`}
             disabled={!workspace || busy}
             onClick={() => {
@@ -1527,7 +1522,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
           <div className="repo-navigation">
             {filtered(entries, "", "all", nav.sort).map((e) => (
               <button
-                className={`repo-link ${nav.active_tab === e.id ? "chosen" : ""}`}
+                aria-current={repositoryActive && nav.active_tab === e.id ? "page" : undefined}
+                className={`repo-link ${repositoryActive && nav.active_tab === e.id ? "chosen" : ""}`}
                 key={e.id}
                 onClick={() => {
                   setNav(openTab(nav, e));
@@ -1688,7 +1684,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         />
         <div className="workspace-column">
           {overviewActive &&
-            refreshingOverview &&
+            (refreshingOverview || checking || discovering || checkingUpstreamCount > 0) &&
             !loading &&
             !startupFailed && (
               <div
@@ -1712,7 +1708,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               >
                 <div>
                   {overviewActive && <h1>Workspace Overview</h1>}
-                  <strong>{activeWorkspace?.name}</strong>
                   {activeWorkspace && (
                     <button
                       className="workspace-location repository-folder-link"
@@ -1742,7 +1737,9 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                           ? `${entries.length} repositories · Local check complete.`
                           : "Local check incomplete. Some locations could not be inspected."
                         : "Showing previously recorded repository information."}{" "}
-                    Refresh workspace checks configured upstreams.
+                    {checkingUpstreamCount > 0
+                      ? `Checking ${checkingUpstreamCount} upstream${checkingUpstreamCount === 1 ? "" : "s"}…`
+                      : "Refresh workspace checks configured upstreams."}
                   </p>
                 </div>
                 {overviewActive && (
@@ -1772,12 +1769,14 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                       Retry local check
                     </button>
                   )}
-                <button
-                  disabled={writeBusy}
-                  onClick={() => void act(chooseAnotherWorkspace)}
-                >
-                  Choose another workspace
-                </button>
+                {busy && (
+                  <button
+                    disabled={writeBusy}
+                    onClick={() => void act(chooseAnotherWorkspace)}
+                  >
+                    Choose another workspace
+                  </button>
+                )}
                 {overviewActive && (
                   <div
                     className="overview-summary"
@@ -2174,32 +2173,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             ) : !nav.active_tab ? (
               <>
                 <WorkspacePageHeader target={headerDock}>
-                  {workspace && (
-                    <OverviewActivity
-                      key={workspace}
-                      bridge={bridge}
-                      workspace={workspace}
-                      enabled={!loading && !busy && !writeBusy}
-                      suppressOverlay={refreshingOverview}
-                      revision={overviewRevision + resultsRevision}
-                      hideZeroDays={nav.overview_hide_zero_days ?? false}
-                      onHideZeroDays={(hide) =>
-                        setNav((current) => ({
-                          ...current,
-                          overview_hide_zero_days: hide,
-                        }))
-                      }
-                      collapsed={nav.overview_calendar_collapsed ?? false}
-                      onCollapsed={(collapsed) =>
-                        setNav((current) => ({
-                          ...current,
-                          overview_calendar_collapsed: collapsed,
-                        }))
-                      }
-                      onOpenDay={openActivityDay}
-                      onOpenActivity={() => openActivityDay()}
-                    />
-                  )}
                   {(nav.filter || attention !== "all") && (
                     <div className="workspace-filter-status">
                       <span>
@@ -2342,9 +2315,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                     </span>
 
                     <button
-                      className={
-                        nav.selected.length ? (bulkNeedsAttention ? "primary warning-shine" : "primary action-shine") : undefined
-                      }
+                      className={nav.selected.length ? "primary" : undefined}
                       disabled={!nav.selected.length}
                       onClick={() =>
                         setNav((current) => ({
@@ -2353,7 +2324,9 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                         }))
                       }
                     >
-                      Review bulk commit…
+                      {nav.selected.length
+                        ? `Review ${nav.selected.length} ${nav.selected.length === 1 ? "repository" : "repositories"}…`
+                        : "Review bulk commit…"}
                     </button>
                     <button
                       disabled={!nav.selected.length}
@@ -2671,6 +2644,32 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                     ))}
                   </div>
                 )}
+                {workspace && (
+                  <OverviewActivity
+                    key={workspace}
+                    bridge={bridge}
+                    workspace={workspace}
+                    enabled={!loading && !busy && !writeBusy}
+                    suppressOverlay={refreshingOverview}
+                    revision={overviewRevision + resultsRevision}
+                    hideZeroDays={nav.overview_hide_zero_days ?? false}
+                    onHideZeroDays={(hide) =>
+                      setNav((current) => ({
+                        ...current,
+                        overview_hide_zero_days: hide,
+                      }))
+                    }
+                    collapsed={nav.overview_calendar_collapsed ?? false}
+                    onCollapsed={(collapsed) =>
+                      setNav((current) => ({
+                        ...current,
+                        overview_calendar_collapsed: collapsed,
+                      }))
+                    }
+                    onOpenDay={openActivityDay}
+                    onOpenActivity={() => openActivityDay()}
+                  />
+                )}
               </>
             ) : entry && tab && !entry.superseded_by ? (
               <Repository
@@ -2760,7 +2759,11 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             {closing
               ? "Saving drafts and closing…"
               : busy
-                ? "Core request in progress"
+                ? checkingUpstreamCount
+                  ? "Checking upstreams…"
+                  : checking || discovering
+                    ? "Checking local repositories…"
+                    : "Working…"
                 : writeBusy
                   ? "Git operation in progress"
                   : !writesEnabled

@@ -1,13 +1,11 @@
-feat: manage saved authentication profiles and improve commit drafting
+feat: guide repository selection and bulk commit review
 
-[0.10.0] Ash Ferret
+[0.11.0] Maple Ferret
 
-- Manage profiles in Settings and select compatible saved profiles for individual remotes
-- Respect per-repository message instructions and handle partial AI context and unexpected tool calls
-- Indicate pending upstream checks and align review warnings across Overview and Bulk Commit
-- Distinguish staged untracking from deletion and clarify ignore and pull review actions
-- VERSION: Advance from 0.9.0 to 0.10.0
-- README.md: Identify the Ash Ferret release
-- CHANGELOG.md: Document profile management, AI drafting and review changes
+- Prioritize repository rows in Overview and show selection scope on the review action.
+- Identify bulk review blockers and link each repository to its next action.
+- Show the workspace update band during startup and simplify upstream status timestamps.
+- Test startup progress, filtered selections, and message entry through bulk review.
+- Update VERSION, README.md, and CHANGELOG.md for the Maple Ferret release.
 
 developed by Randel Dodson and AI

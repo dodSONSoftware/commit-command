@@ -232,6 +232,31 @@ export function BulkCommit({
     };
   }
   const ready = chosen.filter((row) => row.readiness.ready).length;
+  const missingMessages = chosen.filter(({ readiness }) => readiness.kind === "message").length;
+  const otherIssues = chosen.length - ready - missingMessages;
+  const firstBlocker = chosen.find(({ readiness }) => !readiness.ready);
+
+  function fixAction(id: string, kind: ReturnType<typeof bulkReadiness>["kind"], name: string) {
+    if (kind === "ready") return null;
+    const action = {
+      message: "Add message",
+      content: "Review content",
+      conflict: "Resolve conflicts",
+      unavailable: "Remove from selection",
+    }[kind];
+    return (
+      <button type="button" className="bulk-fix" disabled={locked}
+        aria-label={`${action} for ${name}`}
+        onClick={() => {
+          if (kind === "unavailable") setSelected(selected.filter((value) => value !== id));
+          else if (kind === "conflict" && onOpenChanges) onOpenChanges(id);
+          else document.getElementById(`${formId}-repo-${id}`)
+            ?.querySelector<HTMLElement>(kind === "message" ? "textarea" : ".bulk-content-settings select")?.focus();
+        }}>
+        {action}
+      </button>
+    );
+  }
   const valid =
     selected.length > 0 && selected.length <= 20 && ready === selected.length;
   const locked = busy || executing || refreshing || generatingBatch;
@@ -337,7 +362,7 @@ export function BulkCommit({
       <button
         type="submit"
         form={formId}
-        className={`primary${enabled && !locked && valid ? " action-shine" : selected.length > 0 && !valid ? " warning-shine" : ""}`}
+        className="primary"
         disabled={!enabled || locked || !valid}
       >
         Review {selected.length}{" "}
@@ -347,7 +372,8 @@ export function BulkCommit({
         <p role="status">
           {selected.length > 20
             ? "Select at most 20 repositories."
-            : "Resolve the readiness issues above before review."}
+            : !selected.length ? "Select repositories to review."
+            : firstBlocker ? <>{firstBlocker.entry ? repoName(firstBlocker.entry) : firstBlocker.id} · {firstBlocker.readiness.label} {fixAction(firstBlocker.id, firstBlocker.readiness.kind, firstBlocker.entry ? repoName(firstBlocker.entry) : firstBlocker.id)}</> : null}
         </p>
       )}
       <p className="muted">
@@ -482,7 +508,7 @@ export function BulkCommit({
             <strong>Repositories</strong>
             <span role="status">
               {selected.length} selected · {ready} ready ·{" "}
-              {selected.length - ready} need attention
+              {missingMessages} missing a message{otherIssues > 0 && ` · ${otherIssues} otherwise blocked`}
             </span>
           </summary>
           <section
@@ -545,7 +571,7 @@ export function BulkCommit({
                 const name = entry ? repoName(entry) : "Unavailable repository";
                 return (
                   <div
-                    className={`bulk-chooser-row${selected.includes(id) ? " selected" : ""}${selected.includes(id) ? (readiness.ready ? " action-shine" : " warning-shine") : ""}`}
+                    className={`bulk-chooser-row${selected.includes(id) ? " selected" : ""}`}
                     key={id}
                   >
                     <button
@@ -578,6 +604,7 @@ export function BulkCommit({
                         </span>
                       )}
                     </div>
+                    {selected.includes(id) && fixAction(id, readiness.kind, name)}
                     <small className="bulk-card-branch">
                       {entry?.status?.detached
                         ? "Detached HEAD"
@@ -837,7 +864,7 @@ export function BulkCommit({
               setAdditionalPaths((current) => ({ ...current, [id]: "" }));
             };
             return (
-              <fieldset className="bulk-repository" key={id} disabled={locked}>
+              <fieldset id={`${formId}-repo-${id}`} className="bulk-repository" key={id} disabled={locked}>
                 <legend>{repositoryTitle(id, name)}</legend>
                 <button
                   type="button"
@@ -857,14 +884,9 @@ export function BulkCommit({
                   path={entry.metadata.root}
                 />
                 <p className={readiness.ready ? "muted" : "warning"}>
-                  <span
-                    className={
-                      !readiness.ready ? "warning-text-shine" : undefined
-                    }
-                  >
-                    {readiness.label}: {readiness.reason}
-                  </span>{" "}
-                  {!readiness.ready && onOpenChanges && (
+                  <strong className={`badge ${readiness.ready ? "success" : "warning"}`}>{readiness.label}</strong>{" "}
+                  {readiness.reason}{" "}
+                  {(readiness.kind === "conflict" || readiness.kind === "content") && onOpenChanges && (
                     <button type="button" onClick={() => onOpenChanges(id)}>
                       Open {name} Changes
                     </button>

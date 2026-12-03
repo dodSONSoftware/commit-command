@@ -258,18 +258,9 @@ it("explains conflicts, missing status, no changes and missing messages before r
   expect(
     screen.getByRole("button", { name: "Review 3 repositories" }),
   ).toBeDisabled();
-  expect(
-    screen.getByRole("button", { name: "Review 3 repositories" }),
-  ).toHaveClass("warning-shine");
-  expect(
-    screen
-      .getByRole("button", { name: "Select alpha" })
-      .closest(".bulk-chooser-row"),
-  ).toHaveClass("warning-shine");
-  expect(document.querySelector(".warning-text-shine")).not.toBeNull();
   expect(screen.getAllByText("Conflicts").length).toBeGreaterThan(0);
-  expect(screen.getByText("Unavailable")).toBeTruthy();
-  expect(screen.getByText("No eligible changes")).toBeTruthy();
+  expect(screen.getAllByText("Unavailable")[0]).toBeTruthy();
+  expect(screen.getAllByText("No eligible changes")[0]).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open alpha Changes" }));
   expect(f.onOpenChanges).toHaveBeenCalledWith("a");
   expect(f.request.mock.calls.some(([r]) => r.kind === "review_batch")).toBe(
@@ -310,7 +301,7 @@ it("includes staged content and exact path exclusions in the reviewed request", 
   shared();
   expect(
     screen.getByRole("button", { name: "Review 1 repository" }),
-  ).toHaveClass("action-shine");
+  ).toBeEnabled();
   fireEvent.change(screen.getByLabelText("Content · alpha"), {
     target: { value: "index_only" },
   });
@@ -1158,7 +1149,7 @@ it("collapses the repository chooser while keeping its readiness summary visible
   const details = screen.getByLabelText("Selected repositories");
   const summary = within(details).getByText("Repositories").closest("summary")!;
   expect(details).toHaveAttribute("open");
-  expect(summary).toHaveTextContent("2 selected · 1 ready · 1 need attention");
+  expect(summary).toHaveTextContent("2 selected · 1 ready · 1 missing a message");
   await userEvent.click(summary);
   expect(details).not.toHaveAttribute("open");
   expect(screen.getByLabelText("Find a repository")).not.toBeVisible();
@@ -1168,5 +1159,21 @@ it("collapses the repository chooser while keeping its readiness summary visible
   await userEvent.click(
     screen.getByRole("button", { name: "Clear selection" }),
   );
-  expect(summary).toHaveTextContent("0 selected · 0 ready · 0 need attention");
+  expect(summary).toHaveTextContent("0 selected · 0 ready · 0 missing a message");
+});
+
+it("jumps from a missing message to its editor and reviews both ready repositories", async () => {
+  const f = setup();
+  const picker = screen.getByRole("region", { name: "Choose repositories to commit" });
+  await userEvent.click(within(picker).getByRole("button", { name: "Add message for alpha" }));
+  const editor = screen.getByLabelText("Repository message · alpha");
+  expect(editor).toHaveFocus();
+  await userEvent.type(editor, "Finish alpha");
+  expect(screen.getByLabelText("Selected repositories").querySelector("summary")).toHaveTextContent("2 selected · 2 ready");
+  review();
+  await screen.findByRole("dialog", { name: "Review bulk commit" });
+  expect(f.request).toHaveBeenCalledWith(expect.objectContaining({ kind: "review_batch", selections: [
+    expect.objectContaining({ worktree: "a", message: "Finish alpha" }),
+    expect.objectContaining({ worktree: "b", message: "Saved repository draft" }),
+  ] }));
 });

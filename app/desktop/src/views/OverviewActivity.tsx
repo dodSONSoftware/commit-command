@@ -99,7 +99,7 @@ export function OverviewActivity({
           {(loading || !enabled) && (
             <p role="status">
               {!enabled
-                ? "Activity refresh waits for local repository checks."
+                ? "Activity will refresh when the workspace is ready."
                 : "Loading workspace activity…"}
             </p>
           )}

@@ -2375,6 +2375,7 @@ it("shows recorded repositories during the owned local check and can return to s
     await screen.findByRole("checkbox", { name: "Select parent" }),
   ).toBeVisible();
   await waitFor(() => expect(owner).toBeDefined());
+  expect(screen.getByText("Updating workspace…")).toBeVisible();
   expect(
     screen.getByRole("region", { name: "Workspace status" }),
   ).toHaveTextContent("Checking local repositories");
@@ -2433,7 +2434,7 @@ it("selects only shown repositories, reports hidden selections, and offers the b
     screen.getByRole("checkbox", { name: "Select parent" }),
   );
   expect(review).toBeEnabled();
-  expect(review).toHaveClass("warning-shine");
+  expect(review).toHaveAccessibleName("Review 1 repository…");
   await userEvent.click(clear);
   expect(review).toBeDisabled();
   expect(review).not.toHaveClass("action-shine");
@@ -2452,7 +2453,7 @@ it("selects only shown repositories, reports hidden selections, and offers the b
   );
   expect(screen.getByText(/1 selected \(1 hidden by filters\)/)).toBeVisible();
   await userEvent.click(
-    screen.getByRole("button", { name: "Review bulk commit…" }),
+    screen.getByRole("button", { name: "Review 1 repository…" }),
   );
   expect(
     await screen.findByRole("heading", { name: "Bulk Commit" }),
@@ -2469,6 +2470,50 @@ it("selects only shown repositories, reports hidden selections, and offers the b
   await userEvent.click(screen.getAllByTitle("Open child repository")[1]);
   expect(tab).toHaveFocus();
 });
+it("carries changed repositories through inspection, filtering, and bulk review", async () => {
+  const { bridge, requests } = fake(true);
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    if (request.kind === "review_batch") {
+      expect(request.selections.map((item) => item.worktree).sort()).toEqual(["child", "parent"]);
+      return {
+        kind: "review",
+        value: {
+          id: "overview-review", epoch: 1, expires_at_ms: Date.now() + 60000,
+          operation: "bulk_commit", title: "Review bulk commit", summary: "", content: "",
+          bulk: { id: "batch", executable: true, items: request.selections.map((item) => ({
+            worktree: item.worktree, path: { encoding: "utf8", value: item.worktree },
+            branch: "main", message: item.message, selected: [], dependencies: [],
+            hooks: item.hooks, signing: item.signing,
+          })) },
+        },
+      };
+    }
+    const result = await original(request);
+    if (result.kind === "state") result.value.drafts = { parent: "Parent edits", child: "Child edits" };
+    if (result.kind === "inventory") {
+      const clean = fixtureEntry("clean", "clean");
+      clean.status!.counts = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
+      clean.status!.changes = [];
+      result.value.entries.push(clean);
+    }
+    return result;
+  };
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: /With changes/ }));
+  expect(screen.queryByRole("checkbox", { name: "Select clean" })).toBeNull();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select shown repositories" }));
+  await userEvent.click(screen.getByRole("button", { name: "parent" }));
+  await screen.findByRole("tabpanel", { name: /Changes/ });
+  await userEvent.click(screen.getByRole("button", { name: "▦ Overview" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Filter repositories" }), { target: { value: "child" } });
+  expect(screen.getByText(/2 selected \(1 hidden by filters\)/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Review 2 repositories…" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Review 2 repositories" }));
+  expect(await screen.findByRole("dialog", { name: "Review bulk commit" })).toBeVisible();
+  expect(requests.some((item) => item.kind === "execute_reviewed_operation")).toBe(false);
+});
+
 it("uses summary filters and preserves key status when switching to Tree", async () => {
   const { bridge } = fake();
   const original = bridge.request;
@@ -2786,7 +2831,7 @@ it("uses the shared workspace page header for Operation results and keeps worksp
   render(<App bridge={f.bridge} />);
   await screen.findByRole("heading", { name: "Workspace Overview" });
   expect(
-    screen.getByRole("button", { name: "Choose another workspace" }),
+    screen.getByRole("button", { name: "Choose workspace" }),
   ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "◷ Operation results" }));
   const heading = await screen.findByRole("heading", {
@@ -2797,13 +2842,13 @@ it("uses the shared workspace page header for Operation results and keeps worksp
   expect(within(header).getByText("Fixture workspace")).toBeVisible();
   expect(within(header).getByRole("button", { name: "Refresh" })).toBeVisible();
   expect(
-    screen.queryByRole("button", { name: "Choose another workspace" }),
-  ).toBeNull();
+    screen.getByRole("button", { name: "Choose workspace" }),
+  ).toBeVisible();
   expect(screen.queryByRole("region", { name: "Workspace status" })).toBeNull();
   expect(screen.queryByText("DURABLE CORE RECORDS")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "▦ Overview" }));
   expect(
-    await screen.findByRole("button", { name: "Choose another workspace" }),
+    await screen.findByRole("button", { name: "Choose workspace" }),
   ).toBeVisible();
 });
 it("shows inline Overview refresh progress until the local scan completes", async () => {

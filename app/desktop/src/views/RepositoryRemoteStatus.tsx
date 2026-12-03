@@ -1,5 +1,13 @@
 import type { Snapshot } from "../services/response.generated";
 
+function compactCheckTime(timestamp: number) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  return date.toDateString() === today.toDateString()
+    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 export function RepositoryRemoteStatus({
   snapshot,
   compact = false,
@@ -118,7 +126,7 @@ export function RepositoryRemoteStatus({
   const state = checking
     ? "checking"
     : error
-      ? "unknown"
+      ? "error"
       : noRemotes
         ? "no-remote"
         : !known
@@ -150,7 +158,7 @@ export function RepositoryRemoteStatus({
       {setupLabel && onConfigureAuthentication ? (
         <button
           type="button"
-          className="badge sync-unknown"
+          className="badge sync-error"
           onClick={(event) => onConfigureAuthentication(event.currentTarget)}
         >
           {setupLabel} · Configure authentication
@@ -249,7 +257,7 @@ export function RepositoryRemoteStatus({
           {actionMessage}
         </p>
       )}
-      {checked && (
+      {checked && !(compact && lastKnown && (checking || error || stale)) && (
         <small className="table-path">
           {reachableWithoutProfile
             ? "Port checked"
@@ -261,7 +269,7 @@ export function RepositoryRemoteStatus({
                 ? "Last known result"
                 : "Last checked"}
           {" · "}
-          {new Date(checked).toLocaleString()}
+          {compact ? compactCheckTime(checked) : new Date(checked).toLocaleString()}
         </small>
       )}
       {lastKnown && (checking || error || stale) && (
@@ -269,7 +277,7 @@ export function RepositoryRemoteStatus({
           Last successful check: {lastKnown.ahead} ahead · {lastKnown.behind}{" "}
           behind
           {" · "}
-          {new Date(lastKnown.checked).toLocaleString()}
+          {compact ? compactCheckTime(lastKnown.checked) : new Date(lastKnown.checked).toLocaleString()}
         </small>
       )}
       {showDetails && tracking && !noRemotes && !compact && (

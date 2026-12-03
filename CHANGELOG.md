@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 - 2026-12-03
+
+- Find changed repositories above the activity calendar and see the selected count on the bulk review action.
+- See which selected repositories are ready or missing a message. Jump directly to a message editor, review content, resolve conflicts, or remove an unavailable repository from the selection.
+- Follow startup and refresh checks in the yellow workspace progress band, with the number of upstream checks still running.
+
 ## 0.10.0 - 2026-12-02
 
 - Manage authentication profiles in Settings and choose a compatible saved profile directly from a remote’s Authentication dialog.

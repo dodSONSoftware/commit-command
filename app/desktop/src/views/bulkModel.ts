@@ -116,6 +116,7 @@ export function bulkReadiness(
   )
     return {
       ready: false,
+      kind: "unavailable" as const,
       label: "Unavailable",
       reason:
         entry?.issue?.message ||
@@ -124,6 +125,7 @@ export function bulkReadiness(
   if (entry.status.changes.some((change) => change.conflict))
     return {
       ready: false,
+      kind: "conflict" as const,
       label: "Conflicts",
       reason: "Resolve conflicts in Changes before continuing.",
     };
@@ -137,6 +139,7 @@ export function bulkReadiness(
   if (!files.some((file) => included(file.paths, config)) && !unmatched.length)
     return {
       ready: false,
+      kind: "content" as const,
       label: "No eligible changes",
       reason:
         config.mode === "index_only"
@@ -146,11 +149,13 @@ export function bulkReadiness(
   if (!message.trim())
     return {
       ready: false,
+      kind: "message" as const,
       label: "Needs a message",
       reason: "Enter a shared message or customize this repository's message.",
     };
   return {
     ready: true,
+    kind: "ready" as const,
     label: unmatched.length ? "Needs fresh path check" : "Ready",
     reason: unmatched.length
       ? "Some exclusions are absent from the last local check. The fresh review will validate them."

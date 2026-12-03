@@ -1,6 +1,6 @@
 # Commit Command
 
-**Release:** Ash Ferret — version 0.10.0.
+**Release:** Maple Ferret — version 0.11.0.
 
 Commit Command (formerly GitFleet) is a macOS desktop app for working across multiple Git repositories. Open a parent folder to see which repositories have changes, inspect diffs and history, prepare individual or bulk commits, and compare branches with their upstreams. Manual workflows work without an AI provider.
 

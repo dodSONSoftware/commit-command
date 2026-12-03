@@ -548,7 +548,7 @@ label {
   margin-bottom: 12px;
 }
 .selection-bar span {
-  margin-right: auto;
+  font-variant-numeric: tabular-nums;
 }
 .selection-bar button {
   font-size: 11px;
@@ -2277,7 +2277,7 @@ footer button {
 
 /* Overview keeps repository state close to its controls at every window size. */
 .overview-heading {
-  padding: 18px 30px 16px;
+  padding: 12px 30px;
   border: 0;
   border-radius: 0;
   border-bottom: 1px solid var(--line);
@@ -2325,7 +2325,7 @@ footer button {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 16px;
+  padding: 6px 12px;
 }
 .summary-filter strong {
   font-size: 20px;
@@ -2335,6 +2335,7 @@ footer button {
   background: color-mix(in srgb, var(--blue) 14%, var(--panel));
 }
 .overview-activity {
+  margin-top: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px 16px;
@@ -5074,4 +5075,17 @@ button.pull-review-action:enabled:hover {
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 12px;
+}
+
+.bulk-fix {
+  color: var(--blue);
+  background: transparent;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+.bulk-chooser-row > .bulk-fix {
+  pointer-events: auto;
+  grid-column: 1 / -1;
+  grid-row: 4;
+  justify-self: start;
 }
