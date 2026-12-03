@@ -53,5 +53,7 @@ it("distinguishes a kept file from a staged deletion", () => {
   const { rerender } = render(<FileStatus change={change} source="index" />);
   expect(screen.getByTitle("Deleted")).toBeVisible();
   rerender(<FileStatus change={{ ...change, kept_on_disk: true }} source="index" />);
-  expect(screen.getByTitle("Stop tracking")).toBeVisible();
+  const status = screen.getByRole("img", { name: "Kept locally" });
+  expect(status).toHaveTextContent("Kept locally");
+  expect(status).toHaveAttribute("title", "Removal from Git is staged. The file stays on disk.");
 });

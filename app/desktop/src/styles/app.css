@@ -2342,6 +2342,24 @@ footer button {
   margin-bottom: 16px;
   background: var(--panel);
 }
+.activity-card-body {
+  position: relative;
+  isolation: isolate;
+}
+.activity-card-body:has(> .activity-card-loading) {
+  min-height: 5rem;
+}
+.activity-card-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
 .overview-activity-title {
   display: flex;
   align-items: center;

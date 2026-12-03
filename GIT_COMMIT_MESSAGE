@@ -1,11 +1,10 @@
-feat: guide repository selection and bulk commit review
+fix: scope activity loading and clarify staged removals
 
-[0.11.0] Maple Ferret
+[0.11.1] Maple Ferret
 
-- Prioritize repository rows in Overview and show selection scope on the review action.
-- Identify bulk review blockers and link each repository to its next action.
-- Show the workspace update band during startup and simplify upstream status timestamps.
-- Test startup progress, filtered selections, and message entry through bulk review.
-- Update VERSION, README.md, and CHANGELOG.md for the Maple Ferret release.
+- Confine refresh feedback to the activity card and keep its disclosure accessible.
+- Label staged removals that preserve the local file as “Kept locally.”
+- Cover card loading, focus, and the file status description in renderer tests.
+- Update VERSION, README.md, and CHANGELOG.md for the patch release.
 
 developed by Randel Dodson and AI

@@ -34,15 +34,16 @@ export function FileStatus({
       : source === "index"
         ? change.index
         : change.worktree;
-  const label = source === "index" && code === "D" && change.kept_on_disk
-    ? "Stop tracking"
+  const keptLocally = source === "index" && code === "D" && change.kept_on_disk;
+  const label = keptLocally
+    ? "Kept locally"
     : labels[code] ?? "Unknown status";
   return (
     <span
       className={`file-status ${change.conflict ? "bad" : ""}`}
       role="img"
       aria-label={label}
-      title={label}
+      title={keptLocally ? "Removal from Git is staged. The file stays on disk." : label}
     >
       {label}
     </span>

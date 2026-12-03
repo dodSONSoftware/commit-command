@@ -244,7 +244,7 @@ it.each([true, false])(
   },
 );
 it.each([false, true])(
-  "blurs Overview while loading activity and removes the overlay on completion (failure=%s)",
+  "limits loading feedback to the activity card and removes the overlay on completion (failure=%s)",
   async (failure) => {
     const { bridge, request } = fixture(empty);
     let finish!: (data: Awaited<ReturnType<Bridge["request"]>>) => void;
@@ -268,17 +268,18 @@ it.each([false, true])(
         onOpenActivity={() => {}}
       />,
     );
-    expect(
-      within(
-        screen.getByRole("dialog", { name: "Refreshing workspace activity" }),
-      ).getByRole("status"),
-    ).toHaveTextContent("Refreshing…");
+    const card = screen.getByRole("region", { name: "Workspace commit activity" });
+    expect(within(card).getByRole("status")).toHaveTextContent("Refreshing workspace activity…");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const toggle = within(card).getByRole("button", { name: "Workspace commit activity" });
+    toggle.focus();
+    expect(toggle).toHaveFocus();
     await waitFor(() => expect(finish).toBeDefined());
     if (failure) fail(new Error("Unavailable"));
     else finish({ kind: "activity", value: empty });
     await waitFor(() =>
       expect(
-        screen.queryByRole("dialog", { name: "Refreshing workspace activity" }),
+        screen.queryByText("Refreshing workspace activity…"),
       ).toBeNull(),
     );
     if (failure)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1 - 2026-12-03
+
+- Keep Overview usable while Workspace commit activity loads by placing the blur and spinner inside the card.
+- Show “Kept locally” for staged removals when the file remains on disk, with a tooltip explaining the status.
+
 ## 0.11.0 - 2026-12-03
 
 - Find changed repositories above the activity calendar and see the selected count on the bulk review action.

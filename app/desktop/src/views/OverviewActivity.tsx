@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
 import type { ActivityReport } from "../services/response.generated";
-import { RefreshingOverlay } from "./RefreshingOverlay";
 import { ActivityCalendar } from "./ActivityCalendar";
 import { utcCalendar } from "./activityDates";
 export function OverviewActivity({
@@ -72,16 +71,13 @@ export function OverviewActivity({
       void bridge.cancel(owner).catch(() => undefined);
     };
   }, [bridge, workspace, enabled, collapsed, revision, retry]);
+  const refreshing = enabled && loading && !suppressOverlay;
   const complete = !!report?.complete && report.issues.length === 0;
   return (
     <section
       className="overview-activity"
       aria-label="Workspace commit activity"
     >
-      <RefreshingOverlay
-        open={loading && enabled && !collapsed && !suppressOverlay}
-        label="Refreshing workspace activity"
-      />
       <div className="overview-activity-title">
         <button
           aria-expanded={!collapsed}
@@ -92,53 +88,61 @@ export function OverviewActivity({
         <button onClick={onOpenActivity}>View activity…</button>
       </div>
       {!collapsed && (
-        <>
-          <p className="muted activity-scope">
-            All authors · All local branches · UTC · {days[0]} – {days.at(-1)}
-          </p>
-          {(loading || !enabled) && (
-            <p role="status">
-              {!enabled
-                ? "Activity will refresh when the workspace is ready."
-                : "Loading workspace activity…"}
+        <div className="activity-card-body">
+          <div inert={refreshing}>
+            <p className="muted activity-scope">
+              All authors · All local branches · UTC · {days[0]} – {days.at(-1)}
             </p>
-          )}
-          {error && (
-            <p role="status">
-              Activity unavailable.{" "}
-              <button onClick={() => setRetry((value) => value + 1)}>
-                Retry activity
-              </button>
-              <span className="sr-only">{error}</span>
-            </p>
-          )}
-          {report && (
-            <>
+            {!refreshing && (loading || !enabled) && (
               <p role="status">
-                {complete
-                  ? report.items.length === 0
-                    ? "No commits in this period."
-                    : `${report.items.length} commits in this period.`
-                  : `Partial history · At least ${report.items.length} observed commits. Unchecked days are not confirmed zero.`}
+                {!enabled
+                  ? "Activity will refresh when the workspace is ready."
+                  : "Loading workspace activity…"}
               </p>
-              {report.issues.length > 0 && (
-                <details>
-                  <summary>Activity coverage details</summary>
-                  {report.issues.map((issue, index) => (
-                    <p key={index}>{issue.message}</p>
-                  ))}
-                </details>
-              )}
-              <ActivityCalendar
-                days={days}
-                report={report}
-                hideZeroDays={hideZeroDays}
-                onHideZeroDays={onHideZeroDays}
-                onOpenDay={onOpenDay}
-              />
-            </>
+            )}
+            {error && (
+              <p role="status">
+                Activity unavailable.{" "}
+                <button onClick={() => setRetry((value) => value + 1)}>
+                  Retry activity
+                </button>
+                <span className="sr-only">{error}</span>
+              </p>
+            )}
+            {report && (
+              <>
+                <p role="status">
+                  {complete
+                    ? report.items.length === 0
+                      ? "No commits in this period."
+                      : `${report.items.length} commits in this period.`
+                    : `Partial history · At least ${report.items.length} observed commits. Unchecked days are not confirmed zero.`}
+                </p>
+                {report.issues.length > 0 && (
+                  <details>
+                    <summary>Activity coverage details</summary>
+                    {report.issues.map((issue, index) => (
+                      <p key={index}>{issue.message}</p>
+                    ))}
+                  </details>
+                )}
+                <ActivityCalendar
+                  days={days}
+                  report={report}
+                  hideZeroDays={hideZeroDays}
+                  onHideZeroDays={onHideZeroDays}
+                  onOpenDay={onOpenDay}
+                />
+              </>
+            )}
+          </div>
+          {refreshing && (
+            <div className="activity-card-loading" role="status">
+              <span className="workspace-spinner" aria-hidden="true" />
+              Refreshing workspace activity…
+            </div>
           )}
-        </>
+        </div>
       )}
     </section>
   );
