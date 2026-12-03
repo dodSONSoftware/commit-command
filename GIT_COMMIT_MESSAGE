@@ -1,11 +1,12 @@
-feat: diagnose remote reachability and improve bulk commit navigation
+feat: review tracked file ignores and distinguish branches in history
 
-[0.8.0] Wax Ferret
+[0.9.0] Bark Ferret
 
-- Probe SSH endpoints during upstream checks without a profile and surface recognized transport failures in Sync.
-- Keep overview selection controls visible and highlight ready bulk review and commit actions.
-- Open and focus repository tabs from bulk cards, clarify AI drafts, and show generation details inline.
-- Align activity disclosure arrows and cover connectivity, selection, generation details and tab focus with regression tests.
-- Advance VERSION to 0.8.0, update the README.md release line and record the changes in CHANGELOG.md.
+- Keep the working copy when ignoring a tracked file and refresh after confirmation.
+- Distinguish successive branch tips, display author initials, and navigate history matches.
+- Highlight unified diffs in the commit inspector and cover graph, patch, and ignore behavior in tests.
+- Verify the refreshed workspace reports zero selected after a selected repository is replaced.
+- Synchronize desktop package and bundle versions with the 0.9.0 release.
+- Update VERSION, README.md, and CHANGELOG.md for the 0.9.0 release.
 
 developed by Randel Dodson and AI

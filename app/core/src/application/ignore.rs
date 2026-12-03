@@ -23,6 +23,81 @@ fn exact_pattern(path: &NativePath) -> Result<Vec<u8>> {
     Ok(pattern)
 }
 impl Application {
+    pub(super) fn ignore_tracked(
+        &mut self,
+        workspace: &str,
+        worktree: &str,
+        path: &NativePath,
+        generation: &str,
+    ) -> Result<StoredWorktree> {
+        let relative = path.relative()?;
+        let root = self.repository_folder(workspace, Some(worktree))?;
+        let id = self.active(workspace)?;
+        let tree = WorktreeId(worktree.to_owned());
+        let current = self
+            .writes
+            .workspace
+            .refresh_with_options(&id, &tree, &self.read_options)?;
+        if !current.status.as_ref().is_some_and(|status| {
+            status.generation == generation
+                && status.changes.iter().any(|c| {
+                    c.path == *path
+                        && !c.conflict
+                        && matches!(c.index, '.' | 'M')
+                        && matches!(c.worktree, '.' | 'M')
+                        && c.index_mode.starts_with("100")
+                })
+        }) {
+            return Err(invalid(
+                "The tracked change has changed. Refresh the repository and review it again.",
+            ));
+        }
+        let directory =
+            nearest_ignore_directory(&root, relative.parent().unwrap_or(Path::new("")))?;
+        let target = root.join(&relative);
+        if relative.file_name() == Some(std::ffi::OsStr::new(".gitignore"))
+            || !std::fs::symlink_metadata(&target)?.is_file()
+        {
+            return Err(invalid(
+                "Choose a regular tracked file other than .gitignore.",
+            ));
+        }
+        let remove = |dry_run: bool| -> Result<()> {
+            let mut args =
+                inspection::strings(&["-c", "core.hooksPath=/dev/null", "rm", "--cached"]);
+            if dry_run {
+                args.push("--dry-run".into());
+            }
+            args.push("--".into());
+            args.push(relative.as_os_str().into());
+            if !crate::process::git(&root, &args, &self.read_options)?
+                .status
+                .success()
+            {
+                return Err(invalid("Git could not stop tracking this file. Check for separately staged edits or a locked index, then refresh and retry."));
+            }
+            Ok(())
+        };
+        remove(true)?;
+        if !matches_ignore_rule(&root, &relative, &self.read_options, true)? {
+            let local = target.strip_prefix(&directory).map_err(|_| stale())?;
+            append_pattern(
+                &directory,
+                &exact_pattern(&NativePath::from_path(local))?,
+                || self.check_ignore_edit(workspace, worktree),
+            )?;
+        }
+        if !matches_ignore_rule(&root, &relative, &self.read_options, true)? {
+            return Err(invalid(
+                "The ignore rule did not take effect. The file is still tracked.",
+            ));
+        }
+        self.check_ignore_edit(workspace, worktree)?;
+        remove(false)?;
+        self.writes
+            .workspace
+            .refresh_with_options(&id, &tree, &self.read_options)
+    }
     pub(super) fn ignore_untracked(
         &mut self,
         workspace: &str,
@@ -249,13 +324,24 @@ fn replace_ignore(
     result
 }
 fn is_ignored(root: &Path, path: &Path, options: &inspection::ReadOptions) -> Result<bool> {
-    let args = inspection::strings(&[
+    matches_ignore_rule(root, path, options, false)
+}
+fn matches_ignore_rule(
+    root: &Path,
+    path: &Path,
+    options: &inspection::ReadOptions,
+    including_tracked: bool,
+) -> Result<bool> {
+    let mut args = inspection::strings(&[
         "--no-literal-pathspecs",
         "check-ignore",
         "--quiet",
         "--stdin",
         "-z",
     ]);
+    if including_tracked {
+        args.push("--no-index".into());
+    }
     // Prefix with ./ so a filename beginning with :(...) is never pathspec magic.
     let mut input = b"./".to_vec();
     input.extend_from_slice(path.as_os_str().as_encoded_bytes());

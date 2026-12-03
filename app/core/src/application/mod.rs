@@ -373,6 +373,12 @@ pub enum Request {
         worktree: String,
         path: NativePath,
     },
+    IgnoreTracked {
+        workspace: String,
+        worktree: String,
+        path: NativePath,
+        generation: String,
+    },
     IgnoredFiles {
         workspace: String,
         worktree: String,
@@ -1514,6 +1520,20 @@ impl Application {
                 Data::Refreshed(Box::new(
                     self.ignore_untracked(&workspace, &worktree, &path)?,
                 ))
+            }
+            Request::IgnoreTracked {
+                workspace,
+                worktree,
+                path,
+                generation,
+            } => {
+                self.abandon_review()?;
+                Data::Refreshed(Box::new(self.ignore_tracked(
+                    &workspace,
+                    &worktree,
+                    &path,
+                    &generation,
+                )?))
             }
             Request::IgnoredFiles {
                 workspace,

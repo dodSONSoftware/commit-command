@@ -5421,6 +5421,51 @@ fn ignore_untracked_preserves_content_and_ignores_only_the_literal_root_path() {
 }
 
 #[test]
+fn ignore_tracked_preserves_local_content_and_stages_only_removal() {
+    let (f, mut app, ws, wt) = setup();
+    fs::write(f.repo.join("file.txt"), b"local edits").unwrap();
+    let Data::Refreshed(entry) = app
+        .request(
+            app.epoch(),
+            Request::Refresh {
+                workspace: ws.clone(),
+                worktree: wt.clone(),
+            },
+        )
+        .unwrap()
+        .data
+    else {
+        panic!()
+    };
+    let request = Request::IgnoreTracked {
+        workspace: ws,
+        worktree: wt,
+        path: NativePath::Utf8("file.txt".into()),
+        generation: entry.status.unwrap().generation,
+    };
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let Data::Refreshed(updated) = app.request(app.epoch(), request).unwrap().data else {
+        panic!()
+    };
+    assert!(updated
+        .status
+        .unwrap()
+        .changes
+        .iter()
+        .any(|c| c.path == NativePath::Utf8("file.txt".into()) && c.index == 'D'));
+    assert_eq!(fs::read(f.repo.join("file.txt")).unwrap(), b"local edits");
+    assert!(f
+        .git_output(&["check-ignore", "--", "file.txt"])
+        .status
+        .success());
+    assert_eq!(
+        f.git(&["diff", "--cached", "--name-only"]),
+        b"file.txt\n"
+    );
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
 fn ignore_untracked_creates_gitignore_and_rejects_tracked_or_unsafe_paths() {
     let (f, mut app, ws, wt) = setup();
     for path in ["file.txt", "../outside", ".git/config", "missing.txt"] {

@@ -4,6 +4,7 @@ import { commitIdentity } from "./HistoryInspector";
 import { bytes } from "../stores/model";
 import {
   layoutPage,
+  branchLayout,
   route,
   rowHeight,
   laneX,
@@ -17,6 +18,10 @@ const graphHeaderHeight = 30;
 export function GraphLines({
   row,
   drawing = layoutPage([row]).drawings[0],
+  lane = row.lane,
+  width,
+  tips = [],
+  index = 0,
   boundary = false,
   head = false,
   highlighted,
@@ -24,15 +29,34 @@ export function GraphLines({
 }: {
   row: GraphRow;
   drawing?: Drawing;
+  lane?: number;
+  width?: number;
+  tips?: ReturnType<typeof branchLayout>["tips"];
+  index?: number;
   boundary?: boolean;
   head?: boolean;
   highlighted?: number | null;
   onHighlight?: (path: number | null) => void;
 }) {
+  const author = bytes(row.commit.author)
+    .replace(/\s*-?\d+ [+-]\d{4}$/, "")
+    .trim();
+  const name =
+    author.split("<")[0].trim() || author.match(/<([^@>]+)/)?.[1] || "";
+  const words = name.split(/[\s._-]+/u).filter(Boolean);
+  const initials =
+    [words[0], ...(words.length > 1 ? [words.at(-1)] : [])]
+      .map((word) => Array.from(word ?? "")[0] ?? "")
+      .join("")
+      .toLocaleUpperCase() || "?";
   return (
     <svg
       className="commit-graph"
-      width={laneX(Math.max(row.before.length, row.after.length, 1))}
+      width={
+        width ??
+        laneX(Math.max(row.lane, row.before.length - 1, row.after.length - 1)) +
+          17
+      }
       height={rowHeight}
       role="img"
       aria-label={
@@ -41,6 +65,24 @@ export function GraphLines({
           : `Commit with ${row.commit.parents.length} parents`
       }
     >
+      <title>{author || "Unknown author"}</title>
+      {tips.map(
+        (tip, slot) =>
+          index <= tip.index && (
+            <line
+              key={tip.oid}
+              x1={laneX(slot)}
+              x2={laneX(slot)}
+              y1={0}
+              y2={index === tip.index ? rowHeight / 2 : rowHeight}
+              stroke={pathColor(slot)}
+              strokeWidth={2}
+              strokeDasharray="3 3"
+            >
+              <title>{tip.labels.join(", ")} branch tip</title>
+            </line>
+          ),
+      )}
       {drawing.segments.map((s, i) => (
         <path
           key={i}
@@ -61,20 +103,29 @@ export function GraphLines({
       ))}
       {boundary && (
         <path
-          d={`M${laneX(row.lane)} 20 v9 m-4 -3 l4 4 4 -4`}
+          d={`M${laneX(lane)} 26 v6 m-2 -2 l2 2 2 -2`}
           fill="none"
           stroke="currentColor"
           strokeDasharray="3 1"
         />
       )}
       <circle
-        cx={laneX(row.lane)}
+        cx={laneX(lane)}
         cy={rowHeight / 2}
-        r={head ? 5 : 4}
-        fill={head ? "var(--panel)" : pathColor(drawing.color)}
-        stroke={pathColor(drawing.color)}
-        strokeWidth={2}
+        r={9}
+        fill={pathColor(drawing.color)}
+        stroke={head ? "var(--text)" : pathColor(drawing.color)}
+        strokeWidth={head ? 2 : 1}
       />
+      <text
+        className="commit-initials"
+        x={laneX(lane)}
+        y={rowHeight / 2}
+        dy=".35em"
+        textAnchor="middle"
+      >
+        {initials}
+      </text>
     </svg>
   );
 }
@@ -146,7 +197,13 @@ export function HistoryGraph({
         element.scrollTop + element.clientHeight
     ) {
       element.scrollTo({
-        top: Math.max(0, top - Math.max(0, element.clientHeight - rowHeight)),
+        top:
+          top < element.scrollTop
+            ? top
+            : Math.max(
+                0,
+                top + graphHeaderHeight + rowHeight - element.clientHeight,
+              ),
       });
       setScroll(element.scrollTop);
     }
@@ -247,8 +304,6 @@ export function HistoryGraph({
       if (mounted.current) setBusy(false);
     }
   }
-  const branches =
-    page?.references.filter((r) => r.name.startsWith("refs/heads/")) ?? [];
   const boundaries = useMemo(
     () => new Set(page?.shallow_boundaries.map((id) => id.hex)),
     [page],
@@ -274,6 +329,7 @@ export function HistoryGraph({
     }
     return index;
   }, [page]);
+  const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState("");
   const search = query.trim().toLowerCase();
   const matches = useMemo(
@@ -283,10 +339,10 @@ export function HistoryGraph({
             .filter(
               (r) =>
                 r.commit.oid.hex.startsWith(search) ||
-                bytes(r.commit.message)
-                  .split("\n")[0]
+                commitIdentity(r.commit.author)
                   .toLowerCase()
                   .includes(search) ||
+                bytes(r.commit.message).toLowerCase().includes(search) ||
                 (refsByOid.get(r.commit.oid.hex) ?? []).some((ref) =>
                   ref.name.toLowerCase().includes(search),
                 ),
@@ -295,6 +351,12 @@ export function HistoryGraph({
         : [],
     [search, page, refsByOid],
   );
+  const matchIndex = matches.indexOf(selected ?? "");
+  function stepMatch(direction: number) {
+    if (!matches.length) return;
+    const start = matchIndex < 0 && direction < 0 ? 0 : matchIndex;
+    onSelect(matches[(start + direction + matches.length) % matches.length]);
+  }
   const current = page?.rows[selectedIndex]?.commit;
   const children = useMemo(
     () =>
@@ -306,22 +368,28 @@ export function HistoryGraph({
     [page, current],
   );
   const matchSet = useMemo(() => new Set(matches), [matches]);
-  const graphWidth = useMemo(
-    () =>
-      (page?.rows.reduce(
-        (max, row) => Math.max(max, row.before.length, row.after.length),
-        4,
-      ) ?? 4) *
-        18 +
-      12,
-    [page],
-  );
+  const lanes = useMemo(() => {
+    const names = new Map<string, string[]>();
+    for (const ref of graph?.page.references ?? []) {
+      if (
+        !ref.name.startsWith("refs/heads/") ||
+        (reference && reference !== "local" && reference !== ref.name)
+      )
+        continue;
+      const labels = names.get(ref.oid.hex) ?? [];
+      labels.push(ref.name.slice(11));
+      names.set(ref.oid.hex, labels);
+    }
+    return branchLayout(graph?.page.rows ?? [], graph?.drawings ?? [], names);
+  }, [graph, reference]);
+  const graphWidth = Math.max(48, lanes.width);
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const drag = useRef<{ x: number; width: number } | null>(null);
-  const widths = columns.map((label, i) =>
+  const visibleColumns = compact ? columns.slice(0, 2) : columns;
+  const widths = visibleColumns.map((label, i) =>
     label === "Graph"
       ? Math.max(graphWidth, sizes.Graph ?? 0)
-      : (sizes[label] ?? [graphWidth, 300, 164, 150, 90][i]),
+      : (sizes[label] ?? [graphWidth, 220, 104, 120, 82][i]),
   );
   const resize = (label: string, width: number) =>
     setSizes((current) => ({
@@ -330,123 +398,91 @@ export function HistoryGraph({
     }));
   return (
     <div className="history-list">
-      <div className="section-title">
+      <header className="history-toolbar">
         <h2>History</h2>
-        <span className="muted">Commits stored on this computer</span>
-      </div>
-      {branches.length > 0 && (
-        <div className="history-branches" aria-label="Local branches">
-          <strong>Branches</strong>
-          {branches.map((r) => (
-            <button
-              key={r.name}
-              aria-pressed={reference === r.name}
-              onClick={() => onReference(reference === r.name ? "" : r.name)}
-            >
-              {r.name.slice(11)}
-            </button>
-          ))}
-        </div>
-      )}
-      <label>
-        Show history for
-        <select
-          aria-label="History reference"
-          value={reference}
-          onChange={(e) => onReference(e.target.value)}
+        <button
+          type="button"
+          aria-pressed={compact}
+          onClick={() => setCompact(!compact)}
         >
-          <option value="">All branches, tags and HEAD</option>
-          <option value="local">Local branches only</option>
-          {page?.references
-            .filter((r) => r.object_type === "commit" || r.peeled)
-            .map((r) => (
-              <option key={r.name} value={r.name}>
-                {r.name.startsWith("refs/heads/")
-                  ? `Branch · ${r.name.slice(11)}`
-                  : r.name.startsWith("refs/tags/")
-                    ? `Tag · ${r.name.slice(10)}`
-                    : r.name.startsWith("refs/remotes/")
-                      ? `Cached remote branch · ${r.name.slice(13)}`
-                      : r.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      <button
-        disabled={busy}
-        onClick={() => {
-          onRefresh?.();
-          refreshDepth.current = page?.rows.length ?? 0;
-          const top = viewport.current?.scrollTop ?? 0;
-          const oid = page?.rows[Math.floor(top / rowHeight)]?.commit.oid.hex;
-          anchor.current = oid ? { oid, inset: top % rowHeight } : null;
-          setBusy(true);
-          setError("");
-          setRevision(revision + 1);
-        }}
-      >
-        {error ? "Retry history" : "Refresh history"}
-      </button>
-      <div className="graph-tools">
+          Compact columns
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => {
+            onRefresh?.();
+            refreshDepth.current = page?.rows.length ?? 0;
+            const top = viewport.current?.scrollTop ?? 0;
+            const oid = page?.rows[Math.floor(top / rowHeight)]?.commit.oid.hex;
+            anchor.current = oid ? { oid, inset: top % rowHeight } : null;
+            setBusy(true);
+            setError("");
+            setRevision(revision + 1);
+          }}
+        >
+          {error ? "Retry history" : "Refresh history"}
+        </button>
+      </header>
+      <div className="history-query">
+        <label>
+          Reference scope
+          <select
+            aria-label="History reference"
+            value={reference}
+            onChange={(e) => onReference(e.target.value)}
+          >
+            <option value="">All branches, tags and HEAD</option>
+            <option value="local">Local branches only</option>
+            {page?.references
+              .filter((r) => r.object_type === "commit" || r.peeled)
+              .map((r) => (
+                <option key={r.name} value={r.name}>
+                  {r.name.startsWith("refs/heads/")
+                    ? `Branch · ${r.name.slice(11)}`
+                    : r.name.startsWith("refs/tags/")
+                      ? `Tag · ${r.name.slice(10)}`
+                      : r.name.startsWith("refs/remotes/")
+                        ? `Cached remote branch · ${r.name.slice(13)}`
+                        : r.name}
+                </option>
+              ))}
+          </select>
+        </label>
+
         <label>
           Find in loaded history
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Commit ID, subject or ref"
+            placeholder="Message, author, ref or SHA"
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                stepMatch(event.shiftKey ? -1 : 1);
+              }
+              if (event.key === "Escape") setQuery("");
+            }}
           />
         </label>
-        {search && (
-          <button
-            disabled={!matches.length}
-            onClick={() =>
-              onSelect(
-                matches[(matches.indexOf(selected ?? "") + 1) % matches.length],
-              )
-            }
-          >
-            Next match ({matches.length})
-          </button>
-        )}
-        {current && (
-          <>
-            <button
-              onClick={() =>
-                void act(() => navigator.clipboard.writeText(current.oid.hex))
-              }
-            >
-              Copy commit ID
-            </button>
-            {current.parents.map((p, i) => (
-              <button
-                key={i}
-                disabled={!rowIndices.has(p.hex)}
-                onClick={() => onSelect(p.hex)}
-              >
-                Parent {i + 1}
-              </button>
-            ))}
-            {children?.map((r) => (
-              <button
-                key={r.commit.oid.hex}
-                onClick={() => onSelect(r.commit.oid.hex)}
-              >
-                Child {r.commit.oid.hex.slice(0, 8)}
-              </button>
-            ))}
-          </>
-        )}
       </div>
-      <details className="graph-legend">
-        <summary>Reading the graph</summary>
-        <p>
-          Each dot is a commit. Follow a colored line down to its parent. A
-          split below a dot shows a merge. The outlined dot marks HEAD, labels
-          mark reference tips, and a dashed arrow marks the edge of a shallow
-          clone.
-        </p>
-      </details>
+      {search && (
+        <div className="history-search-results">
+          <span role="status">
+            {matches.length
+              ? matchIndex < 0
+                ? `${matches.length} matches`
+                : `${matchIndex + 1} of ${matches.length}`
+              : "No matches in loaded commits"}
+          </span>
+          <button disabled={!matches.length} onClick={() => stepMatch(-1)}>
+            Previous match
+          </button>
+          <button disabled={!matches.length} onClick={() => stepMatch(1)}>
+            Next match
+          </button>
+        </div>
+      )}
       {busy && page && <p role="status">Updating history…</p>}
       {error && <p role="alert">{error}</p>}
       {page?.shallow_boundaries.length ? (
@@ -518,7 +554,7 @@ export function HistoryGraph({
             className="history-columns"
             style={{ height: graphHeaderHeight }}
           >
-            {columns.map((label, i) => (
+            {visibleColumns.map((label, i) => (
               <span key={label}>
                 {label}
                 <span
@@ -581,91 +617,169 @@ export function HistoryGraph({
                 width: "100%",
               }}
             >
-              {page?.rows
-                .slice(first, first + visibleRows + 16)
-                .map((row, offset) => (
-                  <button
-                    className={`commit-row ${matchSet.has(row.commit.oid.hex) ? "graph-match" : ""} ${selected === row.commit.oid.hex ? "selected" : ""}`}
-                    style={{ height: rowHeight }}
-                    aria-pressed={selected === row.commit.oid.hex}
-                    data-oid={row.commit.oid.hex}
-                    tabIndex={
-                      selected
-                        ? selected === row.commit.oid.hex
-                          ? 0
-                          : -1
-                        : row === page.rows[0]
-                          ? 0
-                          : -1
-                    }
-                    key={row.commit.oid.hex}
-                    onClick={() => onSelect(row.commit.oid.hex)}
-                  >
-                    <span className="history-lanes">
-                      <GraphLines
-                        row={row}
-                        drawing={graph?.drawings[first + offset]}
-                        highlighted={highlighted}
-                        onHighlight={setHighlighted}
-                        boundary={boundaries.has(row.commit.oid.hex)}
-                        head={head === row.commit.oid.hex}
-                      />
-                    </span>
-                    <span className="commit-row-text">
-                      <span className="commit-decorations">
-                        {head === row.commit.oid.hex && (
-                          <span>HEAD · Current checkout</span>
-                        )}
-                        {(refsByOid.get(row.commit.oid.hex) ?? []).map((r) => (
-                          <span key={r.name}>
-                            {r.name.replace(
-                              /^refs\/(heads|tags|remotes)\//,
+              {graph &&
+                graph.page.rows
+                  .slice(first, first + visibleRows + 16)
+                  .map((row, offset) => (
+                    <button
+                      className={`commit-row ${matchSet.has(row.commit.oid.hex) ? "graph-match" : ""} ${selected === row.commit.oid.hex ? "selected" : ""}`}
+                      style={{ height: rowHeight }}
+                      aria-pressed={selected === row.commit.oid.hex}
+                      data-oid={row.commit.oid.hex}
+                      tabIndex={
+                        selectedIndex >= 0
+                          ? selected === row.commit.oid.hex
+                            ? 0
+                            : -1
+                          : row === graph.page.rows[0]
+                            ? 0
+                            : -1
+                      }
+                      key={row.commit.oid.hex}
+                      onClick={() => onSelect(row.commit.oid.hex)}
+                    >
+                      <span className="history-lanes">
+                        <GraphLines
+                          row={row}
+                          drawing={lanes.rows[first + offset]}
+                          lane={lanes.rows[first + offset].lane}
+                          width={graphWidth}
+                          tips={lanes.tips}
+                          index={first + offset}
+                          highlighted={highlighted}
+                          onHighlight={setHighlighted}
+                          boundary={boundaries.has(row.commit.oid.hex)}
+                          head={head === row.commit.oid.hex}
+                        />
+                      </span>
+                      <span className="commit-row-text">
+                        <span className="commit-decorations">
+                          {head === row.commit.oid.hex && (
+                            <span
+                              className="history-head"
+                              title="Current checkout"
+                            >
+                              HEAD
+                            </span>
+                          )}
+                          {(refsByOid.get(row.commit.oid.hex) ?? []).map(
+                            (r) => (
+                              <span
+                                key={r.name}
+                                title={r.name}
+                                style={{
+                                  borderInlineStartColor: pathColor(
+                                    lanes.rows[first + offset].color,
+                                  ),
+                                }}
+                              >
+                                {r.name.startsWith("refs/tags/") && "Tag · "}
+                                {r.name.startsWith("refs/remotes/") &&
+                                  "Remote · "}
+                                {r.name.replace(
+                                  /^refs\/(heads|tags|remotes)\//,
+                                  "",
+                                )}
+                              </span>
+                            ),
+                          )}
+                        </span>
+                        <strong
+                          title={bytes(row.commit.message).split("\n")[0]}
+                        >
+                          {bytes(row.commit.message).split("\n")[0] ||
+                            "Untitled commit"}
+                        </strong>
+                      </span>
+                      {!compact && (
+                        <>
+                          <time
+                            title={new Date(
+                              row.commit.committer_time * 1000,
+                            ).toLocaleString()}
+                          >
+                            {new Date(
+                              row.commit.committer_time * 1000,
+                            ).toLocaleDateString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                            })}
+                          </time>
+                          <span title={commitIdentity(row.commit.author)}>
+                            {commitIdentity(row.commit.author).replace(
+                              /\s+<[^>]*>$/,
                               "",
                             )}
                           </span>
-                        ))}
-                      </span>
-                      <strong title={bytes(row.commit.message).split("\n")[0]}>
-                        {bytes(row.commit.message).split("\n")[0] ||
-                          "Untitled commit"}
-                      </strong>
-                    </span>
-                    <time>
-                      {new Date(
-                        row.commit.committer_time * 1000,
-                      ).toLocaleString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </time>
-                    <span title={commitIdentity(row.commit.author)}>
-                      {commitIdentity(row.commit.author)}
-                    </span>
-                    <code title={row.commit.oid.hex}>
-                      {row.commit.oid.hex.slice(0, 8)}
-                    </code>
-                  </button>
-                ))}
+                          <code title={row.commit.oid.hex}>
+                            {row.commit.oid.hex.slice(0, 8)}
+                          </code>
+                        </>
+                      )}
+                    </button>
+                  ))}
             </div>
           </div>
         </div>
       </div>
-      {page?.next && (
-        <button disabled={busy} onClick={() => void act(more)}>
-          {busy ? "Loading older commits…" : "Load older commits"}
-        </button>
-      )}
-      {page && (
-        <p className="muted">
-          {page.rows.length} commits loaded
-          {page.next
-            ? " · Older commits available"
-            : " · End of available local history"}
-        </p>
-      )}
+      <footer className="history-footer">
+        <details className="graph-legend">
+          <summary>Reading the graph</summary>
+          <p>
+            Dotted lanes lead to named local branch tips. Branches pointing to
+            the same commit share a lane. Each circle shows the commit author’s
+            initials. Follow a colored line down to its parent. A split below a
+            dot shows a merge. The outlined dot marks HEAD, labels mark
+            reference tips, and a dashed arrow marks the edge of a shallow
+            clone.
+          </p>
+        </details>
+        {current && (
+          <details className="history-relations">
+            <summary>Commit navigation</summary>
+            <div>
+              <button
+                onClick={() =>
+                  void act(() => navigator.clipboard.writeText(current.oid.hex))
+                }
+              >
+                Copy commit ID
+              </button>
+              {current.parents.map((p, i) => (
+                <button
+                  key={i}
+                  disabled={!rowIndices.has(p.hex)}
+                  onClick={() => onSelect(p.hex)}
+                >
+                  Parent {i + 1}
+                </button>
+              ))}
+              {children?.map((r) => (
+                <button
+                  key={r.commit.oid.hex}
+                  onClick={() => onSelect(r.commit.oid.hex)}
+                >
+                  Child {r.commit.oid.hex.slice(0, 8)}
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
+        {page?.next && (
+          <button disabled={busy} onClick={() => void act(more)}>
+            {busy ? "Loading older commits…" : "Load older commits"}
+          </button>
+        )}
+        {page && (
+          <p className="muted">
+            {page.rows.length} commits loaded
+            {page.next
+              ? " · Older commits available"
+              : " · End of available local history"}
+          </p>
+        )}
+      </footer>
       {page?.rows.length === 0 && (
         <p>
           {reference

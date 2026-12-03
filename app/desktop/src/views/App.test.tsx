@@ -1725,9 +1725,7 @@ it("removes obsolete saved selections without selecting their replacements or cl
   await userEvent.click(
     screen.getByRole("button", { name: "Refresh workspace" }),
   );
-  await waitFor(() =>
-    expect(screen.getByText(/of .* repositories$/)).toBeVisible(),
-  );
+  expect(await screen.findByText(/repositories · 0 selected$/)).toBeVisible();
   expect(
     screen.getByRole("checkbox", { name: "Select parent/child" }),
   ).not.toBeChecked();
@@ -2468,9 +2466,7 @@ it("selects only shown repositories, reports hidden selections, and offers the b
   expect(tab).toHaveFocus();
   expect(screen.queryByRole("heading", { name: "Bulk Commit" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Bulk Commit" }));
-  await userEvent.click(
-    screen.getAllByTitle("Open child repository")[1],
-  );
+  await userEvent.click(screen.getAllByTitle("Open child repository")[1]);
   expect(tab).toHaveFocus();
 });
 it("uses summary filters and preserves key status when switching to Tree", async () => {
@@ -3101,13 +3097,31 @@ it("adds an untracked file to gitignore from its row and refreshes inclusion wit
   });
   expect(requests.some((request) => request.kind === "propose")).toBe(false);
 });
-it("offers no ignore action for tracked files", async () => {
-  const { bridge } = fake(true);
+it("reviews a tracked ignore before sending the mutation", async () => {
+  const { bridge, requests } = fake(true);
   render(<App bridge={bridge} />);
   await userEvent.click(await screen.findByRole("button", { name: "parent" }));
-  expect(
-    screen.queryByRole("button", { name: /^Add .* to \.gitignore$/ }),
-  ).toBeNull();
+  const ignore = screen.getByRole("button", {
+    name: "Ignore tracked file file.txt",
+  });
+  await userEvent.click(ignore);
+  await userEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  expect(requests.some((r) => r.kind === "ignore_tracked")).toBe(false);
+  await userEvent.click(ignore);
+  await userEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Stop tracking and ignore",
+    }),
+  );
+  expect(requests).toContainEqual({
+    kind: "ignore_tracked",
+    generation: "generation",
+    workspace: "ws",
+    worktree: "parent",
+    path: { encoding: "utf8", value: "file.txt" },
+  });
 });
 
 it("toggles staged and working previews independently without changing commit inclusion", async () => {

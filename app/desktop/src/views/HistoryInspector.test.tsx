@@ -27,7 +27,7 @@ const commit: Commit = {
   committer_time: 1,
   message: encode("Subject\n\nMessage body"),
 };
-function setup(parents: Commit["parents"] = []) {
+function setup(parents: Commit["parents"] = [], allPatch = "All patches") {
   const request = vi.fn<Bridge["request"]>(async (r) => {
     if (r.kind === "commit")
       return { kind: "commit", value: { ...commit, parents } };
@@ -42,7 +42,7 @@ function setup(parents: Commit["parents"] = []) {
           generation: "g",
           observed_at_ms: 1,
           mode: r.mode,
-          patch: encode(r.path ? "File patch" : "All patches"),
+          patch: encode(r.path ? "File patch" : allPatch),
         },
       };
     throw new Error("Unexpected request");
@@ -171,4 +171,15 @@ it("copies the full object ID and reports clipboard failure without losing detai
   writeText.mockRejectedValue(new Error("Denied"));
   fireEvent.click(screen.getByRole("button", { name: "Copy full ID" }));
   await screen.findByText(/Could not copy/);
+});
+
+it("colors unified diff hunks while preserving patch text and file headers", async () => {
+  const patch = "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n";
+  const { Harness } = setup([], patch);
+  render(<Harness />);
+  const diff = await screen.findByLabelText("Commit diff");
+  expect(diff.textContent).toBe(patch);
+  expect(diff.querySelector(".patch-addition")?.textContent).toBe("+new\n");
+  expect(diff.querySelector(".patch-deletion")?.textContent).toBe("-old\n");
+  expect(diff.querySelector(".patch-hunk")?.textContent).toBe("@@ -1 +1 @@\n");
 });

@@ -465,6 +465,7 @@ fn mutating_request(request: &Request) -> bool {
         request,
         Request::ExecuteReviewedOperation { .. }
             | Request::IgnoreUntracked { .. }
+            | Request::IgnoreTracked { .. }
             | Request::UnignorePath { .. }
             | Request::SaveGitignore { .. }
             | Request::CancelReviewedOperation { .. }
@@ -526,6 +527,7 @@ fn dispatch<R: tauri::Runtime>(
             input.request,
             Request::ExecuteReviewedOperation { .. }
                 | Request::IgnoreUntracked { .. }
+                | Request::IgnoreTracked { .. }
                 | Request::UnignorePath { .. }
                 | Request::SaveGitignore { .. }
                 | Request::Activate { .. }
@@ -850,6 +852,7 @@ fn process_request(
         request,
         Request::ExecuteReviewedOperation { .. }
             | Request::IgnoreUntracked { .. }
+            | Request::IgnoreTracked { .. }
             | Request::UnignorePath { .. }
             | Request::SaveGitignore { .. }
     ) {

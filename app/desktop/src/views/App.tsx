@@ -2995,6 +2995,15 @@ function Repository({
   const [composerWidth, setComposerWidth] = useState(28);
   const [fileFilter, setFileFilter] = useState("");
   const [ignoreNotice, setIgnoreNotice] = useState("");
+  const [ignoreReview, setIgnoreReview] = useState<{
+    path: NativePath;
+    generation: string;
+    worktree: string;
+  } | null>(null);
+  const ignoreDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (ignoreReview?.worktree === entry.id) ignoreDialog.current?.showModal();
+  }, [ignoreReview, entry.id]);
   const filenameInput = useRef<HTMLInputElement>(null);
   const [repositoryTask, setRepositoryTask] = useState<string | null>(null);
   const [taskOwner, setTaskOwner] = useState<symbol | null>(null);
@@ -3142,7 +3151,7 @@ function Repository({
       if (generation === readGeneration.current) setInspectionLoading(false);
     }
   }
-  function ignoreFile(path: NativePath) {
+  function ignoreFile(path: NativePath, generation?: string) {
     const owner = Symbol("ignore file");
     setTaskOwner(owner);
     setRepositoryTask("Updating .gitignore…");
@@ -3152,7 +3161,9 @@ function Repository({
         const updated = value(
           await bridge.request(
             {
-              kind: "ignore_untracked",
+              ...(generation !== undefined
+                ? { kind: "ignore_tracked" as const, generation }
+                : { kind: "ignore_untracked" as const }),
               workspace,
               worktree: entry.id,
               path,
@@ -3165,7 +3176,9 @@ function Repository({
         if (tab.path && pathKey(tab.path) === pathKey(path))
           setNav(updateTab(nav, entry.id, { path: null, scroll: 0 }));
         setIgnoreNotice(
-          `Added ${pathText(path)} to .gitignore. The file remains on disk.`,
+          generation !== undefined
+            ? `Stopped tracking ${pathText(path)}. The file is ignored and remains on disk. Its removal is staged.`
+            : `Added ${pathText(path)} to .gitignore. The file remains on disk.`,
         );
       } finally {
         setRepositoryTask(null);
@@ -3529,6 +3542,38 @@ function Repository({
           Refresh repository
         </button>
       </div>
+      {ignoreReview?.worktree === entry.id && (
+        <dialog
+          ref={ignoreDialog}
+          aria-labelledby={panelId + "-ignore-title"}
+          onCancel={() => setIgnoreReview(null)}
+        >
+          <h2 id={panelId + "-ignore-title"}>Ignore tracked file?</h2>
+          <p>
+            Stop tracking <strong>{pathText(ignoreReview.path)}</strong>? Your
+            copy stays on disk.
+          </p>
+          <p>
+            Commit Command will add an ignore rule if needed and stage the
+            file’s removal from the repository. You can review that removal
+            before committing.
+          </p>
+          <div className="actions">
+            <button autoFocus onClick={() => setIgnoreReview(null)}>
+              Cancel
+            </button>
+            <button
+              disabled={writeBlocked}
+              onClick={() => {
+                setIgnoreReview(null);
+                ignoreFile(ignoreReview.path, ignoreReview.generation);
+              }}
+            >
+              Stop tracking and ignore
+            </button>
+          </div>
+        </dialog>
+      )}
       {entry.status?.tracking && (
         <section
           className="repository-sync"
@@ -3894,6 +3939,31 @@ function Repository({
                                   aria-label={`Add ${pathText(c.path)} to .gitignore`}
                                   title="Add this exact path to .gitignore"
                                   onClick={() => ignoreFile(c.path)}
+                                >
+                                  Ignore
+                                </button>
+                              )}
+                            {!c.conflict &&
+                              [".", "M"].includes(c.index) &&
+                              [".", "M"].includes(c.worktree) &&
+                              c.index_mode.startsWith("100") &&
+                              c.worktree_mode.startsWith("100") &&
+                              pathText(c.path).split("/").pop() !==
+                                ".gitignore" &&
+                              (source === "working_tree" ||
+                                c.worktree === ".") &&
+                              entry.status && (
+                                <button
+                                  className="file-ignore"
+                                  disabled={writeBlocked}
+                                  aria-label={`Ignore tracked file ${pathText(c.path)}`}
+                                  onClick={() =>
+                                    setIgnoreReview({
+                                      path: c.path,
+                                      generation: entry.status!.generation,
+                                      worktree: entry.id,
+                                    })
+                                  }
                                 >
                                   Ignore
                                 </button>

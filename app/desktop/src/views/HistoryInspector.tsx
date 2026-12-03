@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
 import type { Commit, Diff, NativePath } from "../services/response.generated";
 import { bytes, pathText } from "../stores/model";
@@ -102,10 +102,6 @@ export function HistoryInspector({
         <dd>{commitIdentity(commit.author)}</dd>
         <dt>Authored</dt>
         <dd>{date(commit.author_time)}</dd>
-        <dt>Committer</dt>
-        <dd>{commitIdentity(commit.committer)}</dd>
-        <dt>Committed</dt>
-        <dd>{date(commit.committer_time)}</dd>
         <dt>Commit</dt>
         <dd>
           <code>{commit.oid.hex.slice(0, 12)}</code>{" "}
@@ -129,6 +125,10 @@ export function HistoryInspector({
       <details>
         <summary>Technical details</summary>
         <dl className="commit-metadata">
+          <dt>Committer</dt>
+          <dd>{commitIdentity(commit.committer)}</dd>
+          <dt>Committed</dt>
+          <dd>{date(commit.committer_time)}</dd>
           <dt>Full commit ID</dt>
           <dd>
             <code>{commit.oid.hex}</code>
@@ -196,6 +196,42 @@ export function HistoryInspector({
         )}
       </section>
     </article>
+  );
+}
+
+function HistoryPatch({ patch }: { patch: number[] }) {
+  const content = useMemo(() => {
+    const text = bytes(patch);
+    if (!text)
+      return "No textual changes to display. This may be a binary, mode-only, or empty change.";
+    // Keep large patches selectable without creating thousands of extra DOM nodes.
+    if (text.length > 120_000) return text;
+    const runs: { kind: string; text: string }[] = [];
+    let inHunk = false;
+    for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      if (line.startsWith("diff --git ")) inHunk = false;
+      if (line.startsWith("@@")) inHunk = true;
+      const kind = line.startsWith("@@")
+        ? "hunk"
+        : inHunk && line.startsWith("+")
+          ? "addition"
+          : inHunk && line.startsWith("-")
+            ? "deletion"
+            : "context";
+      const last = runs.at(-1);
+      if (last?.kind === kind) last.text += line;
+      else runs.push({ kind, text: line });
+    }
+    return runs.map((run, i) => (
+      <span key={i} className={`patch-${run.kind}`}>
+        {run.text}
+      </span>
+    ));
+  }, [patch]);
+  return (
+    <pre className="history-patch" tabIndex={0} aria-label="Commit diff">
+      {content}
+    </pre>
   );
 }
 
@@ -299,10 +335,13 @@ function HistoryComparison({
             aria-pressed={JSON.stringify(path) === JSON.stringify(file.path)}
             onClick={() => choose(file.path)}
           >
-            {pathText(file.path)} · {changeLabel(file.change)}
-            {file.original_path
-              ? ` (from ${pathText(file.original_path)})`
-              : ""}
+            <span>
+              {pathText(file.path)}
+              {file.original_path
+                ? ` (from ${pathText(file.original_path)})`
+                : ""}
+            </span>{" "}
+            <small>· {changeLabel(file.change)}</small>
           </button>
         ))}
       </nav>
@@ -324,10 +363,7 @@ function HistoryComparison({
           {path && !shown.complete && (
             <p role="status">File changes are partial.</p>
           )}
-          <pre className="history-patch" tabIndex={0} aria-label="Commit diff">
-            {bytes(shown.patch) ||
-              "No textual changes to display. This may be a binary, mode-only, or empty change."}
-          </pre>
+          <HistoryPatch patch={shown.patch} />
         </>
       ) : (
         <p role="status">Loading file changes…</p>

@@ -398,6 +398,13 @@ export type Request =
       worktree: string;
     }
   | {
+      generation: string;
+      kind: "ignore_tracked";
+      path: NativePath;
+      workspace: string;
+      worktree: string;
+    }
+  | {
       cursor?: number | null;
       filter: string;
       kind: "ignored_files";

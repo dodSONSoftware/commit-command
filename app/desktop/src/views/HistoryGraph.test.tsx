@@ -1,4 +1,4 @@
-import { layoutPage } from "./historyLayout";
+import { branchLayout, layoutPage, rowHeight } from "./historyLayout";
 import { useState } from "react";
 import {
   cleanup,
@@ -32,6 +32,27 @@ it("draws only real parent edges and no synthetic incoming edge for a new tip", 
   );
   expect(container.querySelectorAll("path")).toHaveLength(1);
   expect(container.querySelectorAll("circle")).toHaveLength(1);
+});
+it.each([
+  ["Sam Morgan <sam@example.invalid> 1 +0000", "SM"],
+  ["Taylor <t@example.invalid>", "T"],
+  ["", "?"],
+])("labels a commit node from its author identity", (author, initials) => {
+  render(
+    <GraphLines
+      row={{
+        commit: {
+          ...commit,
+          author: Array.from(new TextEncoder().encode(author)),
+        },
+        lane: 0,
+        tip: true,
+        before: [oid],
+        after: [parent],
+      }}
+    />,
+  );
+  expect(screen.getByText(initials)).toBeInTheDocument();
 });
 it("renders real commit selection and keeps large loaded histories virtualized", async () => {
   const onSelect = vi.fn();
@@ -78,10 +99,26 @@ it("renders real commit selection and keeps large loaded histories virtualized",
   expect(screen.getByText("Description")).toBeVisible();
   expect(screen.getByText("Author")).toBeVisible();
   expect(rows.length).toBeLessThan(100);
+  fireEvent.click(screen.getByRole("button", { name: "Compact columns" }));
+  expect(screen.queryByText("Author")).toBeNull();
+  expect(screen.getByText("Description")).toBeVisible();
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Unknown author" } });
+  fireEvent.keyDown(search, { key: "Enter", shiftKey: true });
+  expect(onSelect).toHaveBeenLastCalledWith(
+    (99).toString(16).padStart(40, "0"),
+  );
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(onSelect).toHaveBeenLastCalledWith("0".repeat(40));
+  fireEvent.change(search, { target: { value: "no such commit" } });
+  expect(screen.getByText("No matches in loaded commits")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search).toHaveValue("");
   fireEvent.click(rows[0]);
   expect(onSelect).toHaveBeenCalledWith("0".repeat(40));
   fireEvent.scroll(screen.getByLabelText("Commit graph"), {
-    target: { scrollTop: 34 * 80 },
+    target: { scrollTop: rowHeight * 80 },
   });
   const lastRows = screen.getAllByRole("button", { name: /Graph commit/ });
   fireEvent.click(lastRows.at(-1)!);
@@ -201,4 +238,38 @@ it("carries octopus merge paths and their colors through every page split", () =
     const next = layoutPage(rows.slice(split), new Set(), first.checkpoint);
     expect([...first.drawings, ...next.drawings]).toEqual(all.drawings);
   }
+});
+
+it("gives successive branch tips separate lanes on a single parent chain", () => {
+  const ids = Array.from({ length: 8 }, (_, index) => ({
+    ...oid,
+    hex: index.toString(16).padStart(40, "0"),
+  }));
+  const rows = ids.map((id, index) => {
+    const parents = ids.slice(index + 1, index + 2);
+    return {
+      lane: 0,
+      tip: index === 0,
+      before: [id],
+      after: parents,
+      commit: { ...commit, oid: id, parents },
+    };
+  });
+  const result = branchLayout(
+    rows,
+    layoutPage(rows).drawings,
+    new Map([
+      [ids[0].hex, ["fix-1234"]],
+      [ids[3].hex, ["dev"]],
+      [ids[4].hex, ["main"]],
+    ]),
+  );
+  expect(result.rows.map((row) => row.lane)).toEqual([0, 0, 0, 1, 2, 2, 2, 2]);
+  expect(result.tips.map((tip) => tip.index)).toEqual([0, 3, 4]);
+  expect(
+    result.rows[2].segments.find((s) => s.part === "parent"),
+  ).toMatchObject({ from: 0, to: 1 });
+  expect(
+    result.rows[3].segments.find((s) => s.part === "parent"),
+  ).toMatchObject({ from: 1, to: 2 });
 });

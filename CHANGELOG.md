@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 - 2026-12-02
+
+- Review a tracked file before ignoring it. Confirmation keeps the local copy, stages its removal from Git, and refreshes the repository.
+- Follow branch tips in separate history lanes, identify commit authors by their initials, and step through search matches.
+- See additions, deletions, and hunk headers highlighted in the commit inspector.
+
 ## 0.8.0 - 2026-12-02
 
 - Check the configured SSH port before requesting a missing profile. Show connection refusals, reachability and recognized transport or authentication failures in Sync.
