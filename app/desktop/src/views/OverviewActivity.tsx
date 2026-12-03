@@ -87,7 +87,7 @@ export function OverviewActivity({
           aria-expanded={!collapsed}
           onClick={() => onCollapsed(!collapsed)}
         >
-          {collapsed ? "▸" : "▾"} Workspace commit activity
+          Workspace commit activity
         </button>
         <button onClick={onOpenActivity}>View activity…</button>
       </div>

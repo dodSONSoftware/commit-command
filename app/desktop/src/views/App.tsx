@@ -106,6 +106,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [scan, setScan] = useState<ScanSummary | null>(null);
   const [allEntries, setEntries] = useState<StoredWorktree[]>([]);
+  const pendingTabFocus = useRef<string | null>(null);
   const [nav, setNav] = useState<DesktopState>(initialState);
   const [checkingUpstreams, setCheckingUpstreams] = useState<
     Record<string, string>
@@ -229,6 +230,13 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const [manageWorkspaces, setManageWorkspaces] = useState(false);
   const [monitor, setMonitor] = useState("Not monitoring");
   const attention = nav.attention ?? "all";
+  useEffect(() => {
+    const id = pendingTabFocus.current;
+    if (id && nav.destination === "repositories" && nav.active_tab === id) {
+      document.getElementById(`workspace-repo-tab-${id}`)?.focus();
+      pendingTabFocus.current = null;
+    }
+  }, [nav.active_tab, nav.destination]);
   const showOperations = nav.destination === "operations";
   const showActivity = nav.destination === "activity";
   const showBulk = nav.destination === "bulk_commit";
@@ -2081,10 +2089,14 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                 }}
                 onOpenChanges={(id) => {
                   const entry = entries.find((e) => e.id === id);
-                  if (entry)
-                    setNav(
-                      updateTab(openTab(nav, entry), id, { view: "changes" }),
-                    );
+                  if (!entry) return;
+                  pendingTabFocus.current = id;
+                  setNav((current) => ({
+                    ...updateTab(openTab(current, entry), id, {
+                      view: "changes",
+                    }),
+                    destination: "repositories",
+                  }));
                 }}
                 onRecovery={() => void historyList()}
                 revision={resultsRevision}
@@ -2316,35 +2328,36 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                       </label>
                     </details>
                   </div>
-                  <div
-                    className={`selection-bar${nav.selected.length ? " has-selection" : ""}`}
-                  >
+                  <div className="selection-bar">
                     <span role="status">
-                      {visible.length} of {entries.length} repositories
-                      {nav.selected.length > 0 &&
-                        ` · ${nav.selected.length} selected${hiddenSelected ? ` (${hiddenSelected} hidden by filters)` : ""}`}
+                      {visible.length} of {entries.length} repositories ·{" "}
+                      {nav.selected.length} selected
+                      {hiddenSelected > 0 &&
+                        ` (${hiddenSelected} hidden by filters)`}
                     </span>
-                    {nav.selected.length > 0 && (
-                      <>
-                        <button
-                          onClick={() =>
-                            setNav((current) => ({
-                              ...current,
-                              destination: "bulk_commit",
-                            }))
-                          }
-                        >
-                          Review bulk commit…
-                        </button>
-                        <button
-                          onClick={() =>
-                            setNav((current) => ({ ...current, selected: [] }))
-                          }
-                        >
-                          Clear selection
-                        </button>
-                      </>
-                    )}
+
+                    <button
+                      className={
+                        nav.selected.length ? "primary action-shine" : undefined
+                      }
+                      disabled={!nav.selected.length}
+                      onClick={() =>
+                        setNav((current) => ({
+                          ...current,
+                          destination: "bulk_commit",
+                        }))
+                      }
+                    >
+                      Review bulk commit…
+                    </button>
+                    <button
+                      disabled={!nav.selected.length}
+                      onClick={() =>
+                        setNav((current) => ({ ...current, selected: [] }))
+                      }
+                    >
+                      Clear selection
+                    </button>
                   </div>
                 </WorkspacePageHeader>
                 {visible.length === 0 ? (

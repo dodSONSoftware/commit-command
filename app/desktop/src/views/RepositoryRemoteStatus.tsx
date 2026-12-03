@@ -82,6 +82,9 @@ export function RepositoryRemoteStatus({
     error?.endsWith(
       "SSH requires an explicit host-selected known-hosts file, public identity and agent socket",
     );
+  const reachableWithoutProfile = error?.endsWith(
+    "accepted a TCP connection. Assign an SSH profile to check the upstream.",
+  );
   const repair =
     known &&
     !noRemotes &&
@@ -90,11 +93,14 @@ export function RepositoryRemoteStatus({
     error?.match(
       /The (SSH agent socket|known-hosts file|public identity file) is missing\./,
     );
-  const setupLabel = missingSshProfile
-    ? "SSH profile required"
-    : repair
-      ? `Missing ${repair[1]}`
-      : null;
+  const setupLabel =
+    reachableWithoutProfile && !checking && tracking && !noRemotes
+      ? "SSH port reachable"
+      : missingSshProfile
+        ? "SSH profile required"
+        : repair
+          ? `Missing ${repair[1]}`
+          : null;
   const tone =
     checking ||
     stale ||
@@ -226,6 +232,13 @@ export function RepositoryRemoteStatus({
             )}
           </details>
         )}
+      {error && !checking && tracking && !noRemotes && (
+        <small className="table-path">
+          {missingSshProfile
+            ? "Server reachability is unknown. Assign an SSH profile to enable the connection check."
+            : error.replace(/^(?:Error: )?[a-z_]+: /, "")}
+        </small>
+      )}
       {actionMessage && (
         <p
           className={
@@ -238,13 +251,15 @@ export function RepositoryRemoteStatus({
       )}
       {checked && (
         <small className="table-path">
-          {error
-            ? checking
-              ? "Previous check failed"
-              : "Check failed"
-            : stale || checking
-              ? "Last known result"
-              : "Last checked"}
+          {reachableWithoutProfile
+            ? "Port checked"
+            : error
+              ? checking
+                ? "Previous check failed"
+                : "Check failed"
+              : stale || checking
+                ? "Last known result"
+                : "Last checked"}
           {" · "}
           {new Date(checked).toLocaleString()}
         </small>
@@ -259,9 +274,11 @@ export function RepositoryRemoteStatus({
       )}
       {showDetails && tracking && !noRemotes && !compact && (
         <small className="table-path">
-          {checked
-            ? "Compared with upstream"
-            : "Compared with local tracking ref"}
+          {reachableWithoutProfile
+            ? "Branch comparison awaits SSH authentication"
+            : checked && !error && !checking && !stale
+              ? "Compared with upstream"
+              : "Compared with local tracking ref"}
         </small>
       )}
       {showDetails && (

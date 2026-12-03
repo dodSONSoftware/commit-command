@@ -247,7 +247,10 @@ export function WorkspaceTabs({
                 }
               }}
             >
-              <button onClick={() => onSelect(t.worktree)}>
+              <button
+                id={`workspace-repo-tab-${t.worktree}`}
+                onClick={() => onSelect(t.worktree)}
+              >
                 {t.pinned && (
                   <span className="pinned-tab-label" aria-label="Pinned">
                     Pinned ·{" "}

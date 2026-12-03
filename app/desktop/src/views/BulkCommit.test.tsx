@@ -229,6 +229,21 @@ it("starts with selection, synchronizes chooser changes, and supports removal wi
   fireEvent.click(within(dialog).getByRole("button", { name: "Select alpha" }));
   expect(f.setSelected).toHaveBeenLastCalledWith([]);
 });
+it("opens the named repository from either title without changing selection", async () => {
+  const f = setup({ selected: ["a", "b"] });
+  for (const [name, id] of [
+    ["alpha", "a"],
+    ["beta", "b"],
+  ]) {
+    const titles = screen.getAllByRole("button", { name });
+    expect(titles).toHaveLength(2);
+    for (const title of titles) {
+      fireEvent.click(title);
+      expect(f.onOpenChanges).toHaveBeenLastCalledWith(id);
+    }
+  }
+  expect(f.setSelected).not.toHaveBeenCalled();
+});
 it("explains conflicts, missing status, no changes and missing messages before review", async () => {
   const conflict = fixtureEntry("a", "alpha");
   conflict.status!.changes[0].conflict = true;
@@ -705,7 +720,9 @@ it("shows workspace health even with selected repositories and disables AI Assis
   }
   expect(screen.queryByLabelText("AI context repository")).toBeNull();
   expect(
-    screen.getByText("Generate a local message for each selected repository."),
+    screen.getByText(
+      /AI Assist drafts a separate commit message for each selected repository/,
+    ),
   ).toBeVisible();
 });
 

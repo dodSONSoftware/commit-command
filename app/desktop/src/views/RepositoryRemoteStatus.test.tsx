@@ -125,6 +125,47 @@ it("keeps checking and failed states explicit alongside dated last-known results
   ).toBeVisible();
   view.rerender(<RepositoryRemoteStatus snapshot={checked} />);
   expect(screen.getByText("? Upstream check failed")).toBeVisible();
+  expect(screen.getByText("Connection refused")).toBeVisible();
   expect(screen.getByText(/Check failed ·/)).toBeVisible();
   expect(screen.queryByText("✓ Matches local tracking ref")).toBeNull();
+});
+
+it("offers SSH setup only after the configured port accepts a connection", () => {
+  const status = {
+    ...snapshot,
+    tracking: {
+      reference: "origin/main",
+      oid: null,
+      ahead: null,
+      behind: null,
+      comparison: "local_tracking_refs_only",
+      fetch_freshness: null,
+    },
+  };
+  function display(error: string) {
+    return (
+      <RepositoryRemoteStatus
+        snapshot={{ ...status, upstreamError: error, upstreamChecked: 2000 }}
+        onConfigureAuthentication={() => {}}
+      />
+    );
+  }
+  const refused =
+    "localhost:2222 — Connection refused. Check that the Git service is running and listening on this port.";
+  const view = render(display(refused));
+  expect(screen.getByText(refused)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /Configure authentication/ }),
+  ).toBeNull();
+  const reachable =
+    "localhost:2222 accepted a TCP connection. Assign an SSH profile to check the upstream.";
+  view.rerender(display(reachable));
+  expect(screen.getByText(reachable)).toBeVisible();
+  expect(
+    screen.getByRole("button", {
+      name: /SSH port reachable · Configure authentication/,
+    }),
+  ).toBeVisible();
+  expect(screen.getByText(/Port checked ·/)).toBeVisible();
+  expect(screen.queryByText(/Check failed ·/)).toBeNull();
 });

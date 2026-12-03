@@ -1,13 +1,11 @@
-feat: add commit graphs and guide remote authentication
+feat: diagnose remote reachability and improve bulk commit navigation
 
-[0.7.0] Chalk Ferret
+[0.8.0] Wax Ferret
 
-- Draw commit ancestry across references and support searching, resizing and navigating history.
-- Guide SSH profile assignment from the upstream status and identify missing SSH resources.
-- Show progress during workspace refresh and reviewed remote operations.
-- Allow repositories to be deselected directly from bulk commit cards.
-- Cover graph pagination, shallow history, authentication and workspace interactions with regression tests.
-- Document graph behavior and authentication, and remove the previous repository-local commit instructions.
-- Advance VERSION to 0.7.0, update the README.md launch and setup guide, and record the release in CHANGELOG.md.
+- Probe SSH endpoints during upstream checks without a profile and surface recognized transport failures in Sync.
+- Keep overview selection controls visible and highlight ready bulk review and commit actions.
+- Open and focus repository tabs from bulk cards, clarify AI drafts, and show generation details inline.
+- Align activity disclosure arrows and cover connectivity, selection, generation details and tab focus with regression tests.
+- Advance VERSION to 0.8.0, update the README.md release line and record the changes in CHANGELOG.md.
 
 developed by Randel Dodson and AI

@@ -269,6 +269,67 @@ pub(super) fn validate_destination(raw: &str) -> Result<()> {
     Ok(())
 }
 
+/// Only explicit upstream checks call this after trust and destination validation.
+pub(super) fn check_endpoint(raw: &str, options: &ReadOptions) -> Result<String> {
+    let (host, port) = if let Some((authority, _)) = crate::remote::urls::scp_parts(raw) {
+        let (_, host) = authority
+            .split_once('@')
+            .ok_or_else(|| unsupported("Invalid SSH host"))?;
+        (host.to_owned(), 22)
+    } else {
+        let url = url::Url::parse(raw).map_err(|_| unsupported("Invalid SSH URL"))?;
+        (
+            url.host_str()
+                .ok_or_else(|| unsupported("Missing SSH host"))?
+                .to_owned(),
+            url.port().unwrap_or(22),
+        )
+    };
+    let endpoint = format!("{host}:{port}");
+    let mut probe = std::process::Command::new("/usr/bin/nc");
+    probe.env_clear().env("LC_ALL", "C").args([
+        "-z",
+        "-v",
+        "--",
+        host.trim_matches(['[', ']']),
+        &port.to_string(),
+    ]);
+    let mut bounds = options.clone();
+    bounds.timeout = bounds.timeout.min(Duration::from_secs(5));
+    let output = match process::bounded_input(probe, &bounds, None) {
+        Ok(output) => output,
+        Err(error) if error.kind == ErrorKind::Timeout => {
+            return Err(fail(
+                ErrorKind::Timeout,
+                &format!("Connection check timed out for {endpoint}."),
+            ))
+        }
+        Err(error) => return Err(error),
+    };
+    if output.status.success() {
+        return Ok(endpoint);
+    }
+    let diagnostic = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+    let reason = if diagnostic.contains("connection refused") {
+        "Connection refused. Check that the Git service is running and listening on this port."
+    } else if diagnostic.contains("getaddrinfo")
+        || diagnostic.contains("nodename nor servname")
+        || diagnostic.contains("name or service not known")
+    {
+        "The hostname could not be resolved. Check the hostname and DNS."
+    } else if diagnostic.contains("no route to host")
+        || diagnostic.contains("network is unreachable")
+    {
+        "No network route to the host. Check your network or VPN."
+    } else {
+        "Could not establish a TCP connection."
+    };
+    Err(fail(
+        ErrorKind::Unavailable,
+        &format!("{endpoint} — {reason}"),
+    ))
+}
+
 fn snapshot_name(role: &str) -> Option<&'static str> {
     match role {
         "ssh_known_hosts" => Some("ssh-known-hosts"),
@@ -309,6 +370,20 @@ pub(super) fn snapshot(bindings: &[ToolBinding], home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checks_profileless_endpoint_before_and_after_listener_stops() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let url = format!("ssh://git@{address}/team/project.git");
+        let options = ReadOptions::default();
+        assert_eq!(check_endpoint(&url, &options).unwrap(), address.to_string());
+        drop(listener);
+        let error = check_endpoint(&url, &options).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains(&format!("{address} — Connection refused.")));
+    }
+
     #[test]
     fn missing_agent_identifies_the_resource_and_recovery() {
         let missing = Path::new("/tmp").join(uuid::Uuid::new_v4().to_string());

@@ -2427,6 +2427,18 @@ it("selects only shown repositories, reports hidden selections, and offers the b
   const { bridge } = fake();
   render(<App bridge={bridge} />);
   await screen.findByRole("checkbox", { name: "Select parent" });
+  const review = screen.getByRole("button", { name: "Review bulk commit…" });
+  const clear = screen.getByRole("button", { name: "Clear selection" });
+  expect(review).toBeDisabled();
+  expect(clear).toBeDisabled();
+  await userEvent.click(
+    screen.getByRole("checkbox", { name: "Select parent" }),
+  );
+  expect(review).toBeEnabled();
+  expect(review).toHaveClass("action-shine");
+  await userEvent.click(clear);
+  expect(review).toBeDisabled();
+  expect(review).not.toHaveClass("action-shine");
   expect(screen.queryByRole("columnheader", { name: "Staged" })).toBeNull();
   fireEvent.change(
     screen.getByRole("textbox", { name: "Filter repositories" }),
@@ -2449,6 +2461,17 @@ it("selects only shown repositories, reports hidden selections, and offers the b
   ).toBeVisible();
   const shared = screen.getByText("Shared commit message · Disabled");
   expect(shared.closest("details")).not.toHaveAttribute("open");
+  const titles = screen.getAllByTitle("Open child repository");
+  await userEvent.click(titles[0]);
+  const tabs = screen.getByRole("navigation", { name: "Open tabs" });
+  const tab = within(tabs).getByRole("button", { name: "child" });
+  expect(tab).toHaveFocus();
+  expect(screen.queryByRole("heading", { name: "Bulk Commit" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Bulk Commit" }));
+  await userEvent.click(
+    screen.getAllByTitle("Open child repository")[1],
+  );
+  expect(tab).toHaveFocus();
 });
 it("uses summary filters and preserves key status when switching to Tree", async () => {
   const { bridge } = fake();

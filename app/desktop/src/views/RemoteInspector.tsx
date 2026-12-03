@@ -26,7 +26,13 @@ import { ChildReachabilityForm } from "./ChildReachabilityForm";
 import { FetchCaptureRecords } from "./FetchCaptureHistory";
 const text = (s: string) => bytes(Array.from(new TextEncoder().encode(s)));
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+  String(error).endsWith(
+    "SSH requires an explicit host-selected known-hosts file, public identity and agent socket",
+  )
+    ? "Assign an SSH profile to this remote to read the server branch. Choose Configure authentication on the remote card."
+    : error instanceof Error
+      ? error.message
+      : String(error);
 type Task = "check" | "fetch" | "pull" | "push";
 type ReviewRequest = Extract<
   Request,

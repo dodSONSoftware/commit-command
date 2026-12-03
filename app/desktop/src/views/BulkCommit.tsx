@@ -111,6 +111,20 @@ export function BulkCommit({
   const activeBatch = useRef<string | null>(null);
   const [plan, setPlan] = useState<BatchReview | null>(null);
   const [progress, setProgress] = useState<BulkProgress | null>(null);
+  const repositoryTitle = (id: string, name: string) =>
+    onOpenChanges ? (
+      <button
+        type="button"
+        className="bulk-repository-title"
+        title={`Open ${name} repository`}
+        disabled={locked}
+        onClick={() => onOpenChanges(id)}
+      >
+        {name}
+      </button>
+    ) : (
+      name
+    );
   const chooserNotice = useId();
   const configuration = (id: string) =>
     composer.configurations[id] ?? bulkDefaults;
@@ -552,7 +566,9 @@ export function BulkCommit({
                       }
                     />
                     <div className="bulk-card-heading">
-                      <strong>{name}</strong>
+                      <strong>
+                        {entry ? repositoryTitle(id, name) : name}
+                      </strong>
                       {selected.includes(id) && (
                         <span
                           className={`badge ${readiness.ready ? "success" : "warning"}`}
@@ -706,7 +722,7 @@ export function BulkCommit({
                 <AiCommitFill
                   key={JSON.stringify([bulkAi, sharingEnabled])}
                   buttonLabel="AI Assist"
-                  compactGenerationDetails
+                  alwaysShowGenerationDetails
                   bridge={bridge}
                   workspace={workspace}
                   worktree={bulkAi[0].worktree}
@@ -723,8 +739,8 @@ export function BulkCommit({
               )}
               <small>
                 {sharingEnabled
-                  ? "Generate repository messages and a shared overview."
-                  : "Generate a local message for each selected repository."}
+                  ? "AI Assist drafts a commit message from the files included in each repository and adds a shared overview. Review and edit the drafts before committing."
+                  : "AI Assist drafts a separate commit message for each selected repository using its included file changes. Review and edit each draft before committing."}
               </small>
             </div>
             <details className="bulk-shared-message">
@@ -821,7 +837,7 @@ export function BulkCommit({
             };
             return (
               <fieldset className="bulk-repository" key={id} disabled={locked}>
-                <legend>{name}</legend>
+                <legend>{repositoryTitle(id, name)}</legend>
                 <button
                   type="button"
                   className="bulk-uncheck"

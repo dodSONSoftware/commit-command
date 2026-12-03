@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 - 2026-12-02
+
+- Check the configured SSH port before requesting a missing profile. Show connection refusals, reachability and recognized transport or authentication failures in Sync.
+- Keep the workspace selection bar visible and highlight enabled bulk review and commit buttons in green.
+- Open and focus a repository’s Changes tab from either Bulk Commit card title. Keep bulk AI generation details visible and explain how selected changes inform each draft.
+- Use consistent disclosure arrows across the workspace activity panel.
+
 ## 0.7.0 - 2026-12-02
 
 - Explore commit ancestry across local branches, cached remote branches, tags and HEAD. Resize columns, search loaded commits and follow parent or child links.

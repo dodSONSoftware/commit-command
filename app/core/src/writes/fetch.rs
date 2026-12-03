@@ -226,7 +226,10 @@ impl ControlledWrites {
                 let output =
                     process::transport(command, &remaining, || artifact_budget(&directory))?;
                 if !output.status.success() {
-                    return Err(fail(ErrorKind::InspectionFailed,"Fetch download failed (transport, authentication, certificate, redirect, object validation or server rejection); raw server diagnostics are not retained"));
+                    return Err(remote::transport_failure(
+                        &output.stderr,
+                        "Git could not download or validate the remote history.",
+                    ));
                 }
                 Ok(output.stdout)
             };

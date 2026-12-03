@@ -10,6 +10,47 @@ struct StoredObservation {
     session: String,
     value: Observation,
 }
+// Only persist fixed descriptions. Transport output can contain credentials and server text.
+pub(super) fn transport_failure(stderr: &[u8], fallback: &str) -> Error {
+    for line in String::from_utf8_lossy(stderr).lines() {
+        let line = line.to_ascii_lowercase();
+        let reason = if line.starts_with("ssh: connect to host ")
+            || line.starts_with("fatal: unable to access ")
+        {
+            if line.contains("connection refused") {
+                "Connection refused. Check that the Git service is running and listening on the configured port."
+            } else if line.contains("timed out") {
+                "Connection timed out. Check the network connection and whether the server is reachable."
+            } else if line.contains("no route to host") || line.contains("network is unreachable") {
+                "No network route to the remote. Check your network or VPN connection."
+            } else if line.contains("could not resolve host") {
+                "The remote hostname could not be resolved. Check the hostname and DNS."
+            } else if line.contains("couldn't connect to server")
+                || line.contains("failed to connect to ")
+            {
+                "Could not connect to the remote. Check the server address, port and service."
+            } else if line.contains("ssl certificate problem") {
+                "The server certificate could not be verified."
+            } else {
+                continue;
+            }
+        } else if line.starts_with("ssh: could not resolve hostname ") {
+            "The remote hostname could not be resolved. Check the hostname and DNS."
+        } else if line == "host key verification failed." {
+            "SSH host key verification failed. Verify the server key against the selected known-hosts file."
+        } else if !line.starts_with("remote:") && line.ends_with(": permission denied (publickey).")
+        {
+            "The SSH server rejected public-key authentication. Check the selected identity and repository account."
+        } else if line.starts_with("fatal: authentication failed for ") {
+            "The server rejected authentication. Check the credentials for this remote."
+        } else {
+            continue;
+        };
+        return fail(ErrorKind::InspectionFailed, reason);
+    }
+    fail(ErrorKind::InspectionFailed, fallback)
+}
+
 fn stale() -> Error {
     fail(ErrorKind::StaleReview, "Remote observation review is stale")
 }
@@ -281,7 +322,7 @@ impl ControlledWrites {
             .upstream_ref
             .as_deref()
             .ok_or_else(|| unsupported("No upstream branch configured"))?;
-        let plan = self.propose_observation(workspace, entry, remote, reference, options)?;
+        let plan = self.propose_observation(workspace, entry, remote, reference, options, true)?;
         let observed = self.execute_observation(&plan, options.cancellation.clone())?;
         if let Some(issue) = observed.issue {
             return Err(fail(issue.kind, &issue.message));
@@ -394,10 +435,18 @@ impl ControlledWrites {
         remote: &str,
         reference: &str,
         options: &ReadOptions,
+        probe_missing_profile: bool,
     ) -> Result<ObservationPlan> {
         let previous = std::mem::replace(&mut self.options.process, options.clone());
         let result = self
-            .prepare_transport_plan(workspace, entry, remote, reference, options)
+            .prepare_transport_plan_inner(
+                workspace,
+                entry,
+                remote,
+                reference,
+                options,
+                probe_missing_profile,
+            )
             .and_then(|plan| {
                 self.persist_observation(&StoredObservation {
                     version: 1,
@@ -422,6 +471,17 @@ impl ControlledWrites {
         remote: &str,
         reference: &str,
         options: &ReadOptions,
+    ) -> Result<ObservationPlan> {
+        self.prepare_transport_plan_inner(workspace, entry, remote, reference, options, false)
+    }
+    fn prepare_transport_plan_inner(
+        &mut self,
+        workspace: &WorkspaceId,
+        entry: &crate::workspace::StoredWorktree,
+        remote: &str,
+        reference: &str,
+        options: &ReadOptions,
+        probe_missing_profile: bool,
     ) -> Result<ObservationPlan> {
         if reference.len() > 1024 || !reference.starts_with("refs/heads/") {
             return Err(fail(
@@ -467,6 +527,10 @@ impl ControlledWrites {
             &resolved.transport,
         )?;
         if resolved.transport == Transport::Ssh {
+            if probe_missing_profile && transport_options.ssh.is_none() {
+                let endpoint = super::ssh_transport::check_endpoint(&resolved.url, options)?;
+                return Err(unsupported(&format!("{endpoint} accepted a TCP connection. Assign an SSH profile to check the upstream.")));
+            }
             tools.extend(super::ssh_transport::bindings(
                 transport_options.ssh.as_ref(),
             )?);
@@ -566,7 +630,7 @@ impl ControlledWrites {
                 return Ok(None);
             }
             if !output.status.success() {
-                return Err(fail(ErrorKind::InspectionFailed,"Remote observation failed (transport, authentication, certificate, redirect or server rejection); no raw server diagnostics are retained"));
+                return Err(transport_failure(&output.stderr, "Git could not read the remote reference. The transport did not report a recognized cause."));
             }
             let line = inspection::output_text(output.stdout)?;
             let (oid, reference) = line
@@ -832,5 +896,40 @@ impl ControlledWrites {
         }
         let next = more.then_some(offset + items.len());
         Ok(ObservationPage { items, next })
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::transport_failure;
+
+    #[test]
+    fn classifies_client_failures_without_retaining_destination_or_server_text() {
+        for (diagnostic, prefix) in [
+            (
+                "ssh: connect to host private-host port 2222: Connection refused",
+                "Connection refused.",
+            ),
+            (
+                "ssh: Could not resolve hostname private-host: unknown host",
+                "The remote hostname",
+            ),
+            (
+                "fatal: unable to access 'https://private-host/repo': Connection timed out",
+                "Connection timed out.",
+            ),
+            (
+                "git@private-host: Permission denied (publickey).",
+                "The SSH server rejected",
+            ),
+            (
+                "remote: private-host: Permission denied (publickey).",
+                "Unknown failure",
+            ),
+        ] {
+            let error = transport_failure(diagnostic.as_bytes(), "Unknown failure");
+            assert!(error.to_string().contains(prefix));
+            assert!(!error.to_string().contains("private-host"));
+        }
     }
 }

@@ -1605,6 +1605,7 @@ impl Application {
                     &remote,
                     &reference,
                     &self.read_options,
+                    false,
                 )?;
                 match self.set_review(review::Action::RemoteObservation(Box::new(plan.clone()))) {
                     Ok(display) => Data::Review(display),

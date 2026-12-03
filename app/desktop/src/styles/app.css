@@ -2353,6 +2353,24 @@ footer button {
   border-color: transparent;
   font-weight: 600;
 }
+.overview-activity summary {
+  list-style: none;
+}
+.overview-activity summary::-webkit-details-marker {
+  display: none;
+}
+.overview-activity-title > button:first-child::before,
+.overview-activity summary::before {
+  content: "";
+  display: inline-block;
+  border-block: 0.35rem solid transparent;
+  border-left: 0.7rem solid currentColor;
+  margin-right: 0.35rem;
+}
+.overview-activity-title > button[aria-expanded="true"]::before,
+.overview-activity details[open] > summary::before {
+  transform: rotate(90deg);
+}
 .activity-scope {
   font-size: 12px;
 }
@@ -2516,8 +2534,6 @@ footer button {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-}
-.selection-bar.has-selection {
   padding: 10px 12px;
   border: 1px solid var(--blue);
   border-radius: 6px;
@@ -3429,6 +3445,18 @@ footer button {
   border-color: var(--blue);
   box-shadow: 0 0 10px color-mix(in srgb, var(--blue) 45%, transparent);
 }
+.selection-bar .primary.action-shine:enabled,
+.bulk-review-actions .primary.action-shine:enabled,
+.bulk-operation-review .primary.action-shine:enabled {
+  background: #137449;
+  border-color: var(--green);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--green) 45%, transparent);
+}
+.selection-bar .primary.action-shine:enabled:hover,
+.bulk-review-actions .primary.action-shine:enabled:hover,
+.bulk-operation-review .primary.action-shine:enabled:hover {
+  background: #105f3d;
+}
 .filters-pending::after,
 .action-shine:not(:disabled)::after {
   content: "";
@@ -4269,6 +4297,21 @@ dialog.remote-authentication {
   pointer-events: none;
   position: relative;
 }
+button.bulk-repository-title {
+  pointer-events: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.bulk-repository-title:hover,
+button.bulk-repository-title:focus-visible {
+  color: var(--blue);
+  text-decoration: underline;
+}
 .bulk-card-heading {
   display: flex;
   align-items: start;
@@ -4429,7 +4472,9 @@ dialog.remote-authentication {
   gap: 12px;
   margin-bottom: 10px;
 }
-.bulk-ai-toolbar small {
+.bulk-ai-toolbar > small {
+  font-size: 0.96em;
+  max-width: 62ch;
   color: var(--muted);
 }
 .bulk-shared-message {
@@ -4669,9 +4714,6 @@ button.warning-shine:disabled {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
-}
-.bulk-message-tools .ai-generation-details > summary {
-  cursor: pointer;
 }
 .bulk-message-tools .ai-generation-info {
   margin-block: 6px 0;
