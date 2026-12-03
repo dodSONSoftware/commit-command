@@ -1,5 +1,6 @@
 import type {
   BatchConfiguration,
+  BulkComposerState,
   StoredWorktree,
   NativePath,
   Outcome,
@@ -15,6 +16,16 @@ export const bulkDefaults: BatchConfiguration = {
   hooks: "execute",
   signing: "configured",
 };
+export function localBulkMessage(id: string, draft: string, composer: BulkComposerState) {
+  return composer.configurations[id]?.message_source === "repository"
+    ? draft
+    : draft.split(/\n\nGlobal\s*\n/)[0].trimEnd();
+}
+export function effectiveBulkMessage(id: string, draft: string, composer: BulkComposerState) {
+  const local = localBulkMessage(id, draft, composer).trimEnd();
+  const global = composer.sharing_enabled ? composer.message.trim() : "";
+  return local && global ? `${local}\n\nGlobal\n${global}\n` : local || global;
+}
 export function messageSource(config: BatchConfiguration, draft: string) {
   return config.message_source ?? (draft ? "repository" : "shared");
 }

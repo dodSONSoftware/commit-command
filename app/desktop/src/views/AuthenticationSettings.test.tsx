@@ -14,6 +14,7 @@ function setup(
   enabled = true,
   settings: Settings = { revision: "one", profiles: [], assignments: [] },
   picker?: Bridge["pickAuthenticationFile"],
+  manager = false,
 ) {
   const request = vi.fn<Bridge["request"]>(async (r) =>
     r.kind === "authentication_settings"
@@ -41,6 +42,7 @@ function setup(
   };
   render(
     <AuthenticationSettings
+      manager={manager}
       bridge={bridge}
       workspace="workspace"
       worktree="worktree"
@@ -336,6 +338,8 @@ it("guides a saved SSH profile through agent recovery, assignment and a separate
       onCheckUpstream={check}
     />,
   );
+  fireEvent.click(await screen.findByRole("button", { name: "Load profile…" }));
+  expect(document.querySelector('input[type="file"]')).toBeNull();
   await waitFor(() =>
     expect(screen.getByLabelText("Authentication profile")).toHaveValue(
       "gitea",
@@ -364,4 +368,39 @@ it("guides a saved SSH profile through agent recovery, assignment and a separate
   expect(check).not.toHaveBeenCalled();
   fireEvent.click(verify);
   expect(check).toHaveBeenCalledOnce();
+});
+
+it("loads a profile file into the manager for review before saving", async () => {
+  const request = setup(true, undefined, undefined, true);
+  await screen.findByText("No saved authentication profiles.");
+  expect(screen.queryByLabelText("Remote for authentication")).toBeNull();
+  const profile = {
+    name: "Imported SSH",
+    policy: {
+      kind: "ssh",
+      known_hosts: "/known",
+      public_identity: "/key.pub",
+      agent_socket: "/agent",
+    },
+  };
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: {
+      files: [{ size: 200, text: async () => JSON.stringify(profile) }],
+    },
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText("Profile name")).toHaveValue("Imported SSH"),
+  );
+  expect(
+    request.mock.calls.some(([r]) => r.kind === "review_authentication"),
+  ).toBe(false);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Review profile settings" }),
+  );
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith({
+      kind: "review_authentication",
+      change: { kind: "save", id: null, ...profile },
+    }),
+  );
 });

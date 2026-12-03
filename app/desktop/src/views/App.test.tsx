@@ -2433,7 +2433,7 @@ it("selects only shown repositories, reports hidden selections, and offers the b
     screen.getByRole("checkbox", { name: "Select parent" }),
   );
   expect(review).toBeEnabled();
-  expect(review).toHaveClass("action-shine");
+  expect(review).toHaveClass("warning-shine");
   await userEvent.click(clear);
   expect(review).toBeDisabled();
   expect(review).not.toHaveClass("action-shine");

@@ -15,6 +15,7 @@
     "allow-cancel-job",
     "allow-manage-ai-token",
     "allow-pick-directory",
+    "allow-pick-authentication-file",
     "allow-pick-ai-import",
     "core:window:allow-close",
     "core:window:allow-inner-size",

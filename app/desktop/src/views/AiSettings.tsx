@@ -10,12 +10,20 @@ import { WorkspaceSettings } from "./WorkspaceSettings";
 import { SettingsSaveStatus, type SaveState } from "./SettingsSaveStatus";
 import { SingleAiSetup } from "./SingleAiSetup";
 
-const sections = {
+import { AuthenticationSettings } from "./AuthenticationSettings";
+
+export const sections = {
   appearance: "Appearance",
   ai: "AI",
+  authentication: "Authentication profiles",
   workspaces: "Workspaces",
 } as const;
-const sectionIds = ["appearance", "ai", "workspaces"] as const;
+const sectionIds = [
+  "appearance",
+  "ai",
+  "authentication",
+  "workspaces",
+] as const;
 
 export function AiSettings({
   bridge,
@@ -32,8 +40,8 @@ export function AiSettings({
   onSectionChange,
   onFlushReady,
 }: {
-  initialSection?: "appearance" | "ai" | "workspaces";
-  onSectionChange?: (section: "appearance" | "ai" | "workspaces") => void;
+  initialSection?: keyof typeof sections;
+  onSectionChange?: (section: keyof typeof sections) => void;
   bridge: Bridge;
   workspace: string | null;
   worktree?: string;
@@ -172,6 +180,33 @@ export function AiSettings({
     });
   }, [onFlushReady, selectPane]);
   const [open, setOpen] = useState(standalone);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const authAct = useCallback(async (action: () => Promise<void>) => {
+    setAuthBusy(true);
+    try {
+      await action();
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (!open || tab !== "authentication") return;
+    let active = true;
+    void bridge
+      .capabilities()
+      .then((caps) => {
+        if (active) setAuthEnabled(caps.writes_enabled);
+      })
+      .catch((failure) => {
+        if (active) setError(String(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, tab, bridge]);
   const [error, setError] = useState("");
   const [aiError, setAiError] = useState("");
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -382,6 +417,25 @@ export function AiSettings({
                   Reset UI scale to 100%
                 </button>
               </section>
+            </div>
+            <div
+              role="tabpanel"
+              id="settings-panel-authentication"
+              aria-labelledby="settings-tab-authentication"
+              hidden={tab !== "authentication"}
+            >
+              {open && tab === "authentication" && (
+                <AuthenticationSettings
+                  manager
+                  bridge={bridge}
+                  workspace={workspace ?? ""}
+                  worktree=""
+                  remotes={[]}
+                  busy={authBusy}
+                  enabled={authEnabled}
+                  act={authAct}
+                />
+              )}
             </div>
             <div
               role="tabpanel"

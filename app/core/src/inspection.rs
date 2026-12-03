@@ -408,6 +408,8 @@ pub struct Counts {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "application-services", derive(schemars::JsonSchema))]
 pub struct Change {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_on_disk: Option<bool>,
     pub path: NativePath,
     pub original_path: Option<NativePath>,
     pub index: char,
@@ -471,6 +473,7 @@ pub fn parse_status(bytes: &[u8]) -> Result<(Counts, Vec<Change>)> {
         if tag == b'?' {
             counts.untracked += 1;
             changes.push(Change {
+                kept_on_disk: None,
                 path: NativePath::from_git(
                     record
                         .get(2..)
@@ -510,6 +513,7 @@ pub fn parse_status(bytes: &[u8]) -> Result<(Counts, Vec<Change>)> {
             String::from_utf8(v.to_vec()).map_err(|_| data_error("Invalid status metadata"))
         };
         changes.push(Change {
+            kept_on_disk: None,
             path: NativePath::from_git(parts[fields - 1])?,
             original_path: if tag == b'2' {
                 Some(NativePath::from_git(
@@ -554,6 +558,14 @@ pub fn snapshot_with_options(repo: &Path, options: &ReadOptions) -> Result<Snaps
             "--ignore-submodules=all",
         ])?;
         let (mut counts, mut changes) = parse_status(&raw)?;
+        for change in &mut changes {
+            if change.index == 'D' && !change.conflict && change.head_mode != "160000" {
+                let path = s.root.join(change.path.relative()?);
+                if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir()) {
+                    change.kept_on_disk = Some(true);
+                }
+            }
+        }
         // Parent status must not recurse into child configurations. Recover staged
         // gitlink changes from the index/tree comparison, which reads no child worktree.
         for file in crate::diff::staged_files(s)?
@@ -563,6 +575,7 @@ pub fn snapshot_with_options(repo: &Path, options: &ReadOptions) -> Result<Snaps
             if !changes.iter().any(|change| change.path == file.path) {
                 counts.staged += 1;
                 changes.push(Change {
+                    kept_on_disk: None,
                     path: file.path,
                     original_path: file.original_path,
                     index: file.change.chars().next().unwrap_or('M'),

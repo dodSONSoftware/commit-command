@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SettingsBridge } from "./services/bridge";
-import { AiSettings } from "./views/AiSettings";
+import { AiSettings, sections } from "./views/AiSettings";
 import "./styles/app.css";
 import "./services/shine";
 
@@ -127,9 +127,7 @@ function SettingsWindow() {
           initialSection={context.section ?? undefined}
           onSectionChange={(section) => {
             void getCurrentWebviewWindow()
-              .setTitle(
-                `Commit Command — ${section === "ai" ? "AI" : section === "appearance" ? "Appearance" : "Workspaces"} Settings`,
-              )
+              .setTitle(`Commit Command — ${sections[section]} Settings`)
               .catch((error) => setError(String(error)));
           }}
           bridge={bridge}

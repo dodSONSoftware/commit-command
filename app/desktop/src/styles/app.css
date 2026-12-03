@@ -4508,6 +4508,14 @@ button.bulk-repository-title:focus-visible {
     inset 0 0 0 1px var(--yellow),
     0 0 10px color-mix(in srgb, var(--yellow) 30%, transparent);
 }
+:is(.selection-bar, .bulk-review-actions) button.primary.warning-shine {
+  background: #ffd34d;
+  border-color: #ffe48a;
+  color: #302300;
+}
+:is(.selection-bar, .bulk-review-actions) button.primary.warning-shine::after {
+  background: linear-gradient(110deg, transparent 20%, #fff3ae 50%, transparent 80%);
+}
 button.warning-shine:disabled {
   opacity: 1;
   color: var(--yellow);
@@ -5042,4 +5050,28 @@ button.warning-shine:disabled {
   .commit-graph .commit-initials {
     fill: CanvasText;
   }
+}
+
+button.pull-review-action {
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.7rem 1rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+button.pull-review-action:enabled {
+  color: white;
+  border-color: #70b6ff;
+  background: linear-gradient(#246fc8, #1051a0);
+  box-shadow: inset 0 1px 0 #ffffff66, 0 0 12px #318fff66;
+}
+button.pull-review-action:enabled:hover {
+  background: linear-gradient(#2977d4, #145bae);
+}
+
+.ignore-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
 }

@@ -119,11 +119,13 @@ it("keeps checking and failed states explicit alongside dated last-known results
     />,
   );
   expect(screen.getByText("Checking upstream…")).toBeVisible();
+  expect(view.container.querySelector(".sync-spinner")).toBeVisible();
   expect(screen.getByText(/Previous check failed ·/)).toBeVisible();
   expect(
     screen.getByText(/Last successful check: 0 ahead · 3 behind/),
   ).toBeVisible();
   view.rerender(<RepositoryRemoteStatus snapshot={checked} />);
+  expect(view.container.querySelector(".sync-spinner")).toBeNull();
   expect(screen.getByText("? Upstream check failed")).toBeVisible();
   expect(screen.getByText("Connection refused")).toBeVisible();
   expect(screen.getByText(/Check failed ·/)).toBeVisible();

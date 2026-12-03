@@ -9,6 +9,41 @@ import type {
 } from "../services/response.generated";
 import { bytes } from "../stores/model";
 const text = (s: string) => bytes(Array.from(new TextEncoder().encode(s)));
+// Profile files contain configuration references only. Local tool bindings are
+// validated again by Core when the user reviews and saves the imported draft.
+function parseProfile(source: string): Pick<Profile, "name" | "policy"> {
+  const data = JSON.parse(source);
+  const policy = data?.policy;
+  const fields =
+    policy?.kind === "ssh"
+      ? ["known_hosts", "public_identity", "agent_socket"]
+      : policy?.kind === "https"
+        ? ["helper", "account"]
+        : [];
+  if (
+    typeof data?.name !== "string" ||
+    !data.name.trim() ||
+    !fields.length ||
+    fields.some((field) => typeof policy[field] !== "string") ||
+    Object.keys(policy).some(
+      (field) =>
+        ![
+          "kind",
+          ...fields,
+          ...(policy.kind === "https" ? ["ca_file"] : []),
+        ].includes(field),
+    ) ||
+    (policy.kind === "https" &&
+      policy.ca_file != null &&
+      typeof policy.ca_file !== "string")
+  ) {
+    throw new Error(
+      "Choose an SSH or HTTPS profile JSON file containing a name and policy.",
+    );
+  }
+  return { name: data.name, policy };
+}
+
 export function AuthenticationSettings({
   bridge,
   workspace,
@@ -18,10 +53,12 @@ export function AuthenticationSettings({
   enabled,
   revision,
   act,
+  manager = false,
   initialRemote = "",
   transport,
   onCheckUpstream,
 }: {
+  manager?: boolean;
   initialRemote?: string;
   transport?: Transport;
   onCheckUpstream?: () => void;
@@ -38,9 +75,11 @@ export function AuthenticationSettings({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [retry, setRetry] = useState(0);
+  const importInput = useRef<HTMLInputElement>(null);
   const initialized = useRef(false);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [choosingProfile, setChoosingProfile] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"https" | "ssh">(
@@ -114,9 +153,14 @@ export function AuthenticationSettings({
           const saved = updated.profiles.find((p) => p.name === change.name);
           if (saved) {
             setProfile(saved.id);
+            setChoosingProfile(true);
             setShowEditor(false);
             setEditing(null);
-            setNotice("Profile saved. Review its assignment to this remote.");
+            setNotice(
+              manager
+                ? "Profile saved."
+                : "Profile saved. Review its assignment to this remote.",
+            );
           }
         }
         if (
@@ -141,11 +185,11 @@ export function AuthenticationSettings({
       const path = await bridge.pickAuthenticationFile?.(kind);
       if (path) set(path);
     });
-  function edit(p: Profile) {
+  function edit(p: Pick<Profile, "name" | "policy">, id: string | null) {
     setShowEditor(true);
     setNotice("");
     setError("");
-    setEditing(p.id);
+    setEditing(id);
     setName(p.name);
     setKind(p.policy.kind);
     if (p.policy.kind === "https") {
@@ -221,7 +265,45 @@ export function AuthenticationSettings({
       {!enabled && (
         <p>Settings changes are disabled in this read-only build.</p>
       )}
-      {(!showEditor || !initialRemote) && (
+      {manager && (
+        <div className="auth-actions">
+          <input
+            hidden
+            type="file"
+            accept=".json,application/json"
+            ref={importInput}
+            onChange={async (event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              try {
+                if (file.size > 65536)
+                  throw new Error(
+                    "Choose a profile file of 64 KiB or smaller.",
+                  );
+                const imported = parseProfile(await file.text());
+                edit(imported, null);
+                setNotice("Profile loaded. Review its settings before saving.");
+              } catch (failure) {
+                setError(`Could not load profile: ${String(failure)}`);
+              }
+            }}
+          />
+          <button
+            disabled={busy || !enabled || !settings}
+            onClick={() => importInput.current?.click()}
+          >
+            Import profile JSON…
+          </button>
+        </div>
+      )}
+      {initialRemote && transport && !["ssh", "https"].includes(transport) && (
+        <p>
+          To assign an authentication profile, configure this remote with its
+          HTTPS or SSH clone URL.
+        </p>
+      )}
+      {!manager && (!showEditor || !initialRemote) && (
         <div className="auth-task">
           <h4>
             {assigned ? "Assigned profile" : "Choose a connection profile"}
@@ -265,7 +347,17 @@ export function AuthenticationSettings({
               </label>
             </>
           )}
-          {(!initialRemote || compatibleProfiles.length > 0 || assigned) && (
+          {initialRemote && settings && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-expanded={choosingProfile}
+              onClick={() => setChoosingProfile((v) => !v)}
+            >
+              Load profile…
+            </button>
+          )}
+          {(!initialRemote || choosingProfile) && (
             <>
               <label>
                 Authentication profile
@@ -278,9 +370,13 @@ export function AuthenticationSettings({
                       ? "Remove profile assignment"
                       : "Choose a saved profile"}
                   </option>
-                  {compatibleProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {text(p.name)}
+                  {settings?.profiles.map((p) => (
+                    <option
+                      key={p.id}
+                      value={p.id}
+                      disabled={!!transport && transport !== p.policy.kind}
+                    >
+                      {text(p.name)} · {p.policy.kind.toUpperCase()}
                     </option>
                   ))}
                 </select>
@@ -292,6 +388,9 @@ export function AuthenticationSettings({
                   !enabled ||
                   !remote ||
                   !settings ||
+                  (!!profile &&
+                    !!transport &&
+                    selectedProfile?.policy.kind !== transport) ||
                   (!profile && !assigned)
                 }
                 onClick={() =>
@@ -332,7 +431,7 @@ export function AuthenticationSettings({
               {selectedProfile && (
                 <button
                   disabled={busy || !enabled}
-                  onClick={() => edit(selectedProfile)}
+                  onClick={() => edit(selectedProfile, selectedProfile.id)}
                 >
                   Edit {text(selectedProfile.name)}
                 </button>
@@ -492,13 +591,33 @@ export function AuthenticationSettings({
             settings?.profiles.map((p) => (
               <article key={p.id}>
                 <h4>{text(p.name)}</h4>
+                {manager && (
+                  <details>
+                    <summary>Profile JSON</summary>
+                    <p>
+                      Save this configuration as a .json file to import it in
+                      Settings.
+                    </p>
+                    <pre>
+                      {JSON.stringify(
+                        { name: p.name, policy: p.policy },
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </details>
+                )}
+
                 <p>
                   {p.policy.kind.toUpperCase()} ·{" "}
                   {p.policy.kind === "https"
                     ? text(p.policy.account)
                     : "Selected public identity and agent"}
                 </p>
-                <button disabled={busy || !enabled} onClick={() => edit(p)}>
+                <button
+                  disabled={busy || !enabled}
+                  onClick={() => edit(p, p.id)}
+                >
                   Edit {text(p.name)}
                 </button>
                 <button

@@ -47,3 +47,11 @@ it.each([
     expect(screen.getByTitle(label)).toHaveClass("bad");
   },
 );
+
+it("distinguishes a kept file from a staged deletion", () => {
+  const change = { index: "D", worktree: ".", conflict: false };
+  const { rerender } = render(<FileStatus change={change} source="index" />);
+  expect(screen.getByTitle("Deleted")).toBeVisible();
+  rerender(<FileStatus change={{ ...change, kept_on_disk: true }} source="index" />);
+  expect(screen.getByTitle("Stop tracking")).toBeVisible();
+});

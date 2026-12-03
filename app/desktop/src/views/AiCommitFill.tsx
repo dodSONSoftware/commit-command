@@ -1,4 +1,3 @@
-import { pathText } from "../stores/model";
 import { WorkingStatus } from "./WorkingStatus";
 import { useEffect, useRef, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
@@ -47,6 +46,7 @@ export function AiCommitFill({
   const cancelRequested = useRef(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  const [partialContext, setPartialContext] = useState(false);
   const [metrics, setMetrics] = useState<AiStreamProgress | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const started = useRef(0);
@@ -119,6 +119,7 @@ export function AiCommitFill({
     started.current = Date.now();
     setElapsed(0);
     setMetrics(null);
+    setPartialContext(false);
     setGenerating(true);
     setProgress("Checking AI settings…");
     setError("");
@@ -243,9 +244,7 @@ export function AiCommitFill({
                   snapshot_fingerprint: captured.snapshot_fingerprint,
                   context_fingerprint: captured.bundle.fingerprint,
                   one_off_profile: null,
-                  instructions: finishBatch
-                    ? "Write a short local subject and a nonempty body describing only this repository’s included changes. Explain what changed. Use only supported facts."
-                    : "Generate one concise commit message describing the selected changes.",
+                  instructions: "",
                 }),
                 "executed",
               );
@@ -298,6 +297,8 @@ export function AiCommitFill({
         if (result?.phase === "complete") {
           if (result.result?.kind !== "candidates")
             throw new Error("The AI returned no commit message. Try again.");
+          if (result.result.value.context_complete === false)
+            setPartialContext(true);
           const candidate = result.result.value.candidates.find(
             (item) => item.valid,
           );
@@ -307,19 +308,16 @@ export function AiCommitFill({
             );
           const { subject, body: generatedBody } = candidate.candidate.message;
           let body = generatedBody;
-          if (finishBatch && !body?.trim()) {
-            if (bulk && repositories) {
-              const files = repositories.reduce(
-                (total, repo) => total + repo.selected.length,
-                0,
-              );
-              body = `Bulk commit covering ${files} selected file${files === 1 ? "" : "s"} across ${repositories.length} repositor${repositories.length === 1 ? "y" : "ies"}.`;
-            } else {
-              body =
-                "Included files:\n" +
-                selected.map(({ path }) => `- ${pathText(path)}`).join("\n");
-            }
+          if (finishBatch && bulk && repositories && !body?.trim()) {
+            const files = repositories.reduce(
+              (total, repo) => total + repo.selected.length,
+              0,
+            );
+            body = `Bulk commit covering ${files} selected file${files === 1 ? "" : "s"} across ${repositories.length} repositor${repositories.length === 1 ? "y" : "ies"}.`;
           }
+          const draft =
+            result.result.value.draft_text ??
+            `${subject}${body ? `\n\n${body}` : ""}\n`;
           if (!result.progress)
             setMetrics({
               message: `${subject}${body ? `\n\n${body}` : ""}`,
@@ -328,7 +326,7 @@ export function AiCommitFill({
               input_tokens: result.result.value.input_tokens ?? null,
               output_tokens: result.result.value.output_tokens ?? null,
             });
-          return `${subject}${body ? `\n\n${body}` : ""}\n`;
+          return draft;
         }
         if (Date.now() >= deadline) {
           await bridge.request({ kind: "cancel_ai_job", id });
@@ -464,6 +462,12 @@ export function AiCommitFill({
             {cancelling ? "Cancelling…" : "Cancel"}
           </button>
         </div>
+      )}
+      {partialContext && (
+        <small>
+          AI Assist used partial file context. Review the draft against the
+          included changes.
+        </small>
       )}
       {!generating && reason && <small>{reason}</small>}
       {error && (

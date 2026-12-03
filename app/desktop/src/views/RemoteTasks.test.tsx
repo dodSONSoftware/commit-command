@@ -140,6 +140,17 @@ const settings: Settings = {
   ],
   profiles: [
     {
+      id: "github",
+      name: "GitHub",
+      tools: [],
+      policy: {
+        kind: "https",
+        helper: "/helper",
+        account: "github",
+        ca_file: null,
+      },
+    },
+    {
       id: "right",
       name: "Test HTTPS",
       tools: [],
@@ -257,7 +268,15 @@ it("shows scoped assignments, a collapsed history and a direct keyboard-accessib
     await screen.findByRole("dialog", { name: "Authentication · origin" }),
   ).toBeVisible();
   expect(screen.queryByLabelText("Profile name")).toBeNull();
-  expect(screen.getByLabelText("Authentication profile")).toHaveValue("right");
+  fireEvent.click(await screen.findByRole("button", { name: "Load profile…" }));
+  expect(document.querySelector('input[type="file"]')).toBeNull();
+  const chooser = screen.getByLabelText("Authentication profile");
+  expect(chooser).toHaveValue("right");
+  await userEvent.selectOptions(chooser, "github");
+  expect(chooser).toHaveValue("github");
+  expect(
+    screen.getByRole("button", { name: "Review and assign profile" }),
+  ).toBeEnabled();
   fireEvent.click(
     screen.getByRole("button", { name: "Done configuring authentication" }),
   );

@@ -144,7 +144,7 @@ export function RepositoryRemoteStatus({
       : null;
   return (
     <div className="remote-status">
-      {snapshot?.upstreamCheckRunning === true && (
+      {checking && (
         <span className="workspace-spinner sync-spinner" aria-hidden="true" />
       )}
       {setupLabel && onConfigureAuthentication ? (
@@ -225,7 +225,7 @@ export function RepositoryRemoteStatus({
                   without creating a merge commit. Downloaded updates may need
                   to be saved locally first; each step has its own review.
                 </p>
-                <button type="button" disabled={pullDisabled} onClick={onPull}>
+                <button type="button" className="pull-review-action" disabled={pullDisabled} onClick={onPull}>
                   Review fast-forward pull…
                 </button>
               </>

@@ -29,6 +29,8 @@ import { pathText, repoName } from "../stores/model";
 import { pathKey } from "../stores/changeSelection";
 import {
   bulkDefaults,
+  effectiveBulkMessage,
+  localBulkMessage,
   bulkFiles,
   bulkReadiness,
   included,
@@ -129,15 +131,8 @@ export function BulkCommit({
   const configuration = (id: string) =>
     composer.configurations[id] ?? bulkDefaults;
   const sharingEnabled = composer.sharing_enabled === true;
-  const localMessage = (message: string) =>
-    message.split(/\n\nGlobal\s*\n/)[0].trimEnd();
-  const effective = (id: string) => {
-    const local = localMessage(drafts[id] ?? "");
-    const global = sharingEnabled ? composer.message.trim() : "";
-    return local && global
-      ? `${local}\n\nGlobal\n${global}\n`
-      : local || global;
-  };
+  const localMessage = (id: string) => localBulkMessage(id, drafts[id] ?? "", composer);
+  const effective = (id: string) => effectiveBulkMessage(id, drafts[id] ?? "", composer);
   const chooserEntries = [
     ...entries.map((entry) => ({ id: entry.id, entry })),
     ...selected
@@ -225,8 +220,14 @@ export function BulkCommit({
         : latestMessages.current.composer.message;
       if (!live.current || current !== expected) return false;
       expected = message;
-      if (id) setDraft(id, message);
-      else setComposer((current) => ({ ...current, message }));
+      if (id) {
+        if (
+          latestMessages.current.composer.configurations[id]?.message_source !==
+          "repository"
+        )
+          change(id, { message_source: "repository" });
+        setDraft(id, message);
+      } else setComposer((current) => ({ ...current, message }));
       return true;
     };
   }
@@ -784,7 +785,7 @@ export function BulkCommit({
                 </p>
               );
             const name = repoName(entry);
-            const draft = localMessage(drafts[id] ?? "");
+            const draft = localMessage(id);
             const files = bulkFiles(entry, config, entries);
             const includedCount = files.filter((file) =>
               included(file.paths, config),

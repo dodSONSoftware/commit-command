@@ -326,6 +326,12 @@ fn settings_request(request: &Request) -> bool {
             | Request::CreateSeparateWorkspace { .. }
             | Request::AppPreferences {}
             | Request::SaveAppPreference { .. }
+            | Request::AuthenticationSettings {}
+            | Request::AuthenticationChoices {}
+            | Request::ReviewAuthentication {
+                change: gitfleet_core::authentication::Change::Save { .. }
+                    | gitfleet_core::authentication::Change::Delete { .. }
+            }
             | Request::AiSettings {}
             | Request::SaveAiSettings {
                 change: gitfleet_core::ai::change::Change::SingleSetup { .. }
@@ -762,7 +768,7 @@ async fn pick_authentication_file<R: tauri::Runtime>(
     state: tauri::State<'_, Arc<Host>>,
     kind: String,
 ) -> Result<Option<String>, String> {
-    check(&window, "main")?;
+    check_settings_or_main(&window)?;
     if lock(&state.active)?.is_some() {
         return Err("Controlled write is active".into());
     }

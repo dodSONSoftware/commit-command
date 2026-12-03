@@ -164,11 +164,21 @@ fn history(
     }
     Ok(result)
 }
+const FILE_LIMIT: usize = 4 * 1024 * 1024;
+
+fn bounded_blob(s: &Session<'_>, oid: &ObjectId) -> Result<Option<Vec<u8>>> {
+    match s.blob(oid) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind == ErrorKind::OutputLimit => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn head_blob(
     s: &Session<'_>,
     head: Option<&ObjectId>,
     path: &NativePath,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<ObjectId>> {
     let Some(head) = head else { return Ok(None) };
     let records = s.git_os(&[
         "ls-tree".into(),
@@ -191,7 +201,7 @@ fn head_blob(
     if fields.len() != 3 || fields[1] != "blob" {
         return Err(invalid());
     }
-    s.blob(&ObjectId::parse(fields[2], &s.format)?).map(Some)
+    ObjectId::parse(fields[2], &s.format).map(Some)
 }
 #[derive(Default)]
 struct Comparison {
@@ -301,21 +311,22 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
     spec.validate()?;
     let start = std::time::Instant::now();
     let mut bounded = options.clone();
-    bounded.max_output = bounded.max_output.min(4 * 1024 * 1024);
+    bounded.max_output = bounded.max_output.min(FILE_LIMIT);
     inspection::read(repo, &bounded, |s| {
         let mut fragments = Vec::new();
         let mut private_lines = BTreeMap::new();
         let mut bindings = Vec::new();
         let mut watched = Vec::new();
+        let mut oversized = false;
         let head = s.head()?;
         for selection in &spec.selected {
             let path = &selection.path;
             let index = index_blob(s, path)?;
-            let old = head_blob(s, head.as_ref(), path)?;
+            let old_oid = head_blob(s, head.as_ref(), path)?;
             let (bytes, binding) = match selection.source {
                 ContentSource::Index => match index.as_ref() {
-                    Some((_, oid)) => (s.blob(oid)?, oid.hex.clone()),
-                    None if old.is_some() => (Vec::new(), "absent:index".into()),
+                    Some((_, oid)) => (bounded_blob(s, oid)?, oid.hex.clone()),
+                    None if old_oid.is_some() => (Some(Vec::new()), "absent:index".into()),
                     None => return Err(invalid()),
                 },
                 ContentSource::WorkingTree => {
@@ -334,17 +345,30 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
                             return Err(invalid());
                         }
                     }
-                    let value = super::capture_file::read(&s.root, path, 4 * 1024 * 1024, true)?;
+                    let value = super::capture_file::read(&s.root, path, FILE_LIMIT, true)?;
                     watched.push((path.clone(), value.1.clone()));
                     value
                 }
             };
             let present = !binding.starts_with("absent:");
-            let change = match (old.as_deref(), present) {
+            let old = match &old_oid {
+                Some(oid) if bytes.is_some() => bounded_blob(s, oid)?,
+                Some(_) => None,
+                None => Some(Vec::new()),
+            };
+            let omitted = old.is_none() || bytes.is_none();
+            let change = match (old_oid.as_ref(), present) {
                 (None, true) if index.is_none() => "untracked",
                 (None, true) => "added",
                 (Some(_), false) => "deleted",
-                (Some(previous), true) if previous != bytes => "modified",
+                (Some(oid), true) if omitted => match selection.source {
+                    ContentSource::Index if binding == oid.hex => "no content change",
+                    ContentSource::Index => "modified",
+                    ContentSource::WorkingTree => {
+                        "tracked file selected (content comparison unavailable)"
+                    }
+                },
+                (Some(_), true) if old != bytes => "modified",
                 _ => "no content change",
             };
             push(
@@ -352,13 +376,17 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
                 Kind::SelectedMetadata,
                 path,
                 serde_json::to_vec(
-                    &serde_json::json!({"source":selection.source,"exists":present,"git_change":change,"index_mode":index.as_ref().map(|(mode,_)|mode)}),
+                    &serde_json::json!({"source":selection.source,"exists":present,"git_change":change,"content_omitted":omitted,"index_mode":index.as_ref().map(|(mode,_)|mode)}),
                 )?,
             )?;
             bindings.push(binding);
             // Build comparisons from the already captured bytes and immutable HEAD
             // blobs. A second Git worktree read could race a swapped ancestor.
-            let comparison = whole_file_diff(old.as_deref().unwrap_or_default(), &bytes);
+            let (Some(old), Some(bytes)) = (old, bytes) else {
+                oversized = true;
+                continue;
+            };
+            let comparison = whole_file_diff(&old, &bytes);
             if !comparison.patch.is_empty() {
                 if comparison.private_patch_lines.contains(&true) {
                     private_lines.insert(fragments.len(), comparison.private_patch_lines);
@@ -376,11 +404,14 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
         ] {
             for path in paths {
                 index_blob(s, path)?.ok_or_else(invalid)?;
-                let (bytes, binding) =
-                    super::capture_file::read(&s.root, path, 4 * 1024 * 1024, false)?;
+                let (bytes, binding) = super::capture_file::read(&s.root, path, FILE_LIMIT, false)?;
                 bindings.push(binding.clone());
                 watched.push((path.clone(), binding));
-                push(&mut fragments, kind, path, bytes)?;
+                if let Some(bytes) = bytes {
+                    push(&mut fragments, kind, path, bytes)?;
+                } else {
+                    oversized = true;
+                }
             }
         }
         if let Some(head) = head {
@@ -404,7 +435,7 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
             }
         }
         for (path, binding) in watched {
-            if super::capture_file::read(&s.root, &path, 4 * 1024 * 1024, true)?.1 != binding {
+            if super::capture_file::read(&s.root, &path, FILE_LIMIT, true)?.1 != binding {
                 return Err(Error::with_kind(
                     ErrorKind::ConcurrentChange,
                     "AI context file changed during capture",
@@ -412,7 +443,12 @@ pub fn capture(repo: &Path, spec: &Spec, options: &ReadOptions) -> Result<Captur
             }
         }
         let snapshot_fingerprint = digest(&serde_json::to_vec(&(&s.generation, spec, bindings))?);
-        let bundle = context::prepare_with_private_lines(fragments, &spec.policy, &private_lines)?;
+        let mut bundle =
+            context::prepare_with_private_lines(fragments, &spec.policy, &private_lines)?;
+        if oversized {
+            bundle.complete = false;
+            bundle.warnings.push("Large file contents were omitted from AI context. Use only the supplied Git metadata for those files.".into());
+        }
         options.check(start)?;
         Ok(Captured {
             bundle,

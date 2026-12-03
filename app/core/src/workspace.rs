@@ -136,6 +136,7 @@ fn reflect_child_heads(
         } else {
             status.counts.unstaged += 1;
             status.changes.push(inspection::Change {
+                kept_on_disk: None,
                 path: link.path.clone(),
                 original_path: None,
                 index: '.',

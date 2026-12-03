@@ -116,6 +116,9 @@ impl Bundle {
             })
             .collect())
     }
+    pub(crate) fn is_bulk(&self) -> Result<bool> {
+        Ok(serde_json::from_str::<serde_json::Value>(&self.payload)?["bulk"] == true)
+    }
     pub(crate) fn draft_subject(&self, generated: &str) -> Result<String> {
         let payload: serde_json::Value = serde_json::from_str(&self.payload)?;
         if payload["bulk"] != true {

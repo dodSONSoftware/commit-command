@@ -284,7 +284,10 @@ export class SettingsBridge extends NativeBridge {
   }
 
   override async request(request: Request): Promise<Payload> {
-    if (request.kind === "ai_settings") {
+    if (
+      request.kind === "ai_settings" ||
+      request.kind === "authentication_settings"
+    ) {
       await super.request({ kind: "app_preferences" });
     }
     // Never replay saves or native reviews against a newer application context.

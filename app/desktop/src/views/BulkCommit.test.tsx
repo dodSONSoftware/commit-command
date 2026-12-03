@@ -823,6 +823,10 @@ it.each([false, true])(
               result: {
                 kind: "candidates",
                 value: {
+                  draft_text:
+                    active === "b"
+                      ? "b subject\nb body\n\nGlobal\nSigned: example"
+                      : undefined,
                   model: "test",
                   elapsed_ms: 1,
                   context_fingerprint: "c",
@@ -862,7 +866,9 @@ it.each([false, true])(
     await waitFor(() => expect(assist).toBeEnabled());
     fireEvent.click(assist);
     const combined = (id: string) =>
-      `${id} subject\n\n${id === "b" ? "b body" : "Included files:\n- file.txt"}\n`;
+      id === "b"
+        ? "b subject\nb body\n\nGlobal\nSigned: example"
+        : "a subject\n";
     await waitFor(() =>
       expect(f.setDraft).toHaveBeenCalledWith("b", combined("b")),
     );

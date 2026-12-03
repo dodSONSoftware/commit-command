@@ -1,12 +1,13 @@
-feat: review tracked file ignores and distinguish branches in history
+feat: manage saved authentication profiles and improve commit drafting
 
-[0.9.0] Bark Ferret
+[0.10.0] Ash Ferret
 
-- Keep the working copy when ignoring a tracked file and refresh after confirmation.
-- Distinguish successive branch tips, display author initials, and navigate history matches.
-- Highlight unified diffs in the commit inspector and cover graph, patch, and ignore behavior in tests.
-- Verify the refreshed workspace reports zero selected after a selected repository is replaced.
-- Synchronize desktop package and bundle versions with the 0.9.0 release.
-- Update VERSION, README.md, and CHANGELOG.md for the 0.9.0 release.
+- Manage profiles in Settings and select compatible saved profiles for individual remotes
+- Respect per-repository message instructions and handle partial AI context and unexpected tool calls
+- Indicate pending upstream checks and align review warnings across Overview and Bulk Commit
+- Distinguish staged untracking from deletion and clarify ignore and pull review actions
+- VERSION: Advance from 0.9.0 to 0.10.0
+- README.md: Identify the Ash Ferret release
+- CHANGELOG.md: Document profile management, AI drafting and review changes
 
 developed by Randel Dodson and AI

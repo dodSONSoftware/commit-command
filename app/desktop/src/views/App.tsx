@@ -87,6 +87,7 @@ import {
 import { WorkspaceActivity } from "./WorkspaceActivity";
 import { HistoryGraph } from "./HistoryGraph";
 import { HistoryInspector } from "./HistoryInspector";
+import { bulkDefaults, bulkReadiness, effectiveBulkMessage } from "./bulkModel";
 import { BulkCommit } from "./BulkCommit";
 import { scanIsContinuing, WorkspaceScanStatus } from "./WorkspaceScanStatus";
 import { RepositoryIdentityRecovery } from "./RepositoryIdentityRecovery";
@@ -122,7 +123,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       repositoryView(nav) !== "remotes")
   )
     setAuthenticationTarget(null);
-  const [activeUpstream, setActiveUpstream] = useState<string | null>(null);
   const upstreamSequence = useRef(0);
   const [syncAction, setSyncAction] = useState<{
     workspace: string;
@@ -154,7 +154,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
               ? syncAction.error
               : false,
           upstreamChecking: checking,
-          upstreamCheckRunning: checking && activeUpstream === entry.id,
           upstreamStale: !!result && !current,
           upstreamTip:
             current && !result?.error ? comparison?.upstream_tip : undefined,
@@ -463,7 +462,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         for (const entry of candidates) {
           if (context.current !== ws || upstreamSequence.current !== sequence)
             break;
-          setActiveUpstream(entry.id);
           const generation = entry.status!.generation;
           let comparison: UpstreamComparison | undefined;
           let error: string | null = null;
@@ -505,7 +503,6 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         }
       } finally {
         if (context.current === ws && upstreamSequence.current === sequence) {
-          setActiveUpstream(null);
           setCheckingUpstreams({});
         }
       }
@@ -1045,6 +1042,14 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const selectedShown = visible.filter((entry) =>
     nav.selected.includes(entry.id),
   ).length;
+  const bulkNeedsAttention = nav.selected.length > 20 || nav.selected.some((id) =>
+    !bulkReadiness(
+      entries.find((entry) => entry.id === id),
+      bulkComposer.configurations[id] ?? bulkDefaults,
+      effectiveBulkMessage(id, nav.drafts[id] ?? "", bulkComposer),
+      entries,
+    ).ready
+  );
   const hiddenSelected = nav.selected.length - selectedShown;
   function selectShown(selected: boolean) {
     const shown = new Set(visible.map((entry) => entry.id));
@@ -2338,7 +2343,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
 
                     <button
                       className={
-                        nav.selected.length ? "primary action-shine" : undefined
+                        nav.selected.length ? (bulkNeedsAttention ? "primary warning-shine" : "primary action-shine") : undefined
                       }
                       disabled={!nav.selected.length}
                       onClick={() =>
@@ -3558,7 +3563,7 @@ function Repository({
             file’s removal from the repository. You can review that removal
             before committing.
           </p>
-          <div className="actions">
+          <div className="ignore-review-actions">
             <button autoFocus onClick={() => setIgnoreReview(null)}>
               Cancel
             </button>

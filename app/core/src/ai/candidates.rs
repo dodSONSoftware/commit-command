@@ -35,6 +35,9 @@ pub struct Validated {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "AiCandidateSet")]
 pub struct CandidateSet {
+    /// Validated plain-text draft, preserving the model's line breaks for the editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_text: Option<String>,
     pub model: String,
     pub elapsed_ms: u64,
     pub input_tokens: Option<u64>,
@@ -88,8 +91,8 @@ impl Rules {
         &self,
         completion: &super::provider::Completion,
     ) -> Result<CandidateSet> {
-        let text = completion.content.trim().replace("\r\n", "\n");
-        let (subject, body) = text.split_once('\n').unwrap_or((&text, ""));
+        let text = completion.content.replace("\r\n", "\n");
+        let (subject, body) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
         if subject.trim().is_empty() || !safe(&text, 65536) {
             return Err(invalid());
         }
@@ -98,7 +101,9 @@ impl Rules {
         }
         // Fill with AI supplies an editable draft. Template style/subject-length
         // preferences do not make a successfully generated Git message invalid.
+        let bulk = self.context.is_bulk()?;
         Ok(CandidateSet {
+            draft_text: (!bulk).then(|| text.clone()),
             model: completion.model.clone(),
             elapsed_ms: completion.elapsed_ms,
             input_tokens: completion.input_tokens,
@@ -110,7 +115,11 @@ impl Rules {
                 candidate: Candidate {
                     message: Message {
                         subject: self.context.draft_subject(subject.trim())?,
-                        body: self.context.draft_body(body.trim())?,
+                        body: if bulk {
+                            self.context.draft_body(body.trim())?
+                        } else {
+                            body.trim().into()
+                        },
                     },
                     rationale: String::new(),
                     summary: String::new(),
@@ -188,6 +197,7 @@ impl Rules {
         let mut warnings = self.context.warnings.clone();
         warnings.push("Coverage IDs and rationale are model reports, not verified facts. Review accuracy and meaningful differences; no confidence score or write authority is inferred.".into());
         Ok(CandidateSet {
+            draft_text: None,
             model: completion.model.clone(),
             elapsed_ms: completion.elapsed_ms,
             input_tokens: completion.input_tokens,

@@ -1165,6 +1165,10 @@ export interface AiCandidateSet {
   candidates: AiValidatedCandidate[];
   context_complete: boolean;
   context_fingerprint: string;
+  /**
+   * Validated plain-text draft, preserving the model's line breaks for the editor.
+   */
+  draft_text?: string | null;
   elapsed_ms: number;
   input_tokens?: number | null;
   model: string;
@@ -2465,6 +2469,7 @@ export interface Change {
   head_mode: string;
   index: string;
   index_mode: string;
+  kept_on_disk?: boolean | null;
   original_path?: NativePath | null;
   path: NativePath;
   submodule: string;

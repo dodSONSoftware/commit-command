@@ -62,7 +62,7 @@ pub(super) fn read(
     path: &NativePath,
     limit: usize,
     allow_missing: bool,
-) -> Result<(Vec<u8>, String)> {
+) -> Result<(Option<Vec<u8>>, String)> {
     let relative = path.relative()?;
     let mut options = OpenOptions::new();
     options
@@ -96,16 +96,13 @@ pub(super) fn read(
         Ok(file) => file,
         Err(error) if allow_missing && error.kind() == std::io::ErrorKind::NotFound => {
             let p = parent.metadata()?;
-            return Ok((Vec::new(), format!("absent:{}:{}", p.dev(), p.ino())));
+            return Ok((Some(Vec::new()), format!("absent:{}:{}", p.dev(), p.ino())));
         }
         Err(error) => return Err(error.into()),
     };
     let before = stamp(&file)?;
     if file.metadata()?.len() > limit as u64 {
-        return Err(Error::with_kind(
-            ErrorKind::OutputLimit,
-            "AI source file exceeds capture bound",
-        ));
+        return Ok((None, format!("metadata:{before}")));
     }
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
@@ -118,5 +115,5 @@ pub(super) fn read(
         ));
     }
     let fingerprint = digest(&[before.as_bytes(), &bytes].concat());
-    Ok((bytes, fingerprint))
+    Ok((Some(bytes), fingerprint))
 }

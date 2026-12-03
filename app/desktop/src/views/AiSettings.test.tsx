@@ -45,6 +45,7 @@ it("lists the settings sections, with keyboard navigation", async () => {
   expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
     "Appearance",
     "AI",
+    "Authentication profiles",
     "Workspaces",
   ]);
   await user.click(screen.getByRole("tab", { name: "AI" }));
@@ -52,7 +53,7 @@ it("lists the settings sections, with keyboard navigation", async () => {
   await user.keyboard("{Home}");
   expect(screen.getByRole("tab", { name: "Appearance" })).toHaveFocus();
   expect(
-    screen.queryByText(/profiles|advanced AI|configuration backups/i),
+    screen.queryByText(/AI profiles|advanced AI|configuration backups/i),
   ).toBeNull();
 });
 it("changes scale live, resets, and reports a failed save", async () => {

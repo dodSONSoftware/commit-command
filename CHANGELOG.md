@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 - 2026-12-02
+
+- Manage authentication profiles in Settings and choose a compatible saved profile directly from a remote’s Authentication dialog.
+- Use the configured system instructions for individual AI commit drafts. Report partial context for oversized files and explain unexpected Ollama tool calls.
+- Show pending upstream checks during refresh and use the same readiness warning on both bulk review buttons.
+- Label staged removals as “Stop tracking” when the file remains on disk. Improve spacing in the ignore confirmation and highlight fast-forward pull review.
+
 ## 0.9.0 - 2026-12-02
 
 - Review a tracked file before ignoring it. Confirmation keeps the local copy, stages its removal from Git, and refreshes the repository.

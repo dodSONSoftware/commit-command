@@ -24,7 +24,7 @@ export function FileStatus({
   change,
   source,
 }: {
-  change: Pick<Change, "index" | "worktree" | "conflict">;
+  change: Pick<Change, "index" | "worktree" | "conflict" | "kept_on_disk">;
   source: "index" | "working_tree";
 }) {
   const code = change.conflict
@@ -34,7 +34,9 @@ export function FileStatus({
       : source === "index"
         ? change.index
         : change.worktree;
-  const label = labels[code] ?? "Unknown status";
+  const label = source === "index" && code === "D" && change.kept_on_disk
+    ? "Stop tracking"
+    : labels[code] ?? "Unknown status";
   return (
     <span
       className={`file-status ${change.conflict ? "bad" : ""}`}

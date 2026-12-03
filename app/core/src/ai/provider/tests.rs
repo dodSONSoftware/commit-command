@@ -44,13 +44,17 @@ fn source_request_fingerprint_binds_profile_identity_and_revision() {
     };
     let original = plan(&profile);
     let body: Value = serde_json::from_slice(original.payload().unwrap()).unwrap();
+    assert_eq!(body["messages"][0]["content"], profile.system_message);
+    let user: Value =
+        serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert!(user.get("template").is_none());
     assert!(body.get("format").is_none());
     assert_eq!(body["stream"], true);
     assert_eq!(body["think"], false);
     assert!(body["messages"][1]["content"]
         .as_str()
         .unwrap()
-        .contains("plain text"));
+        .contains("No tools are available"));
     assert!(!body["messages"][1]["content"]
         .as_str()
         .unwrap()
@@ -1065,4 +1069,15 @@ fn finished_jobs_release_admission_without_expiring_recent_results() {
     }
     assert!(jobs.is_idle().unwrap());
     assert_eq!(jobs.list().unwrap().len(), 32);
+}
+
+#[test]
+fn ollama_tool_call_reports_the_text_only_boundary() {
+    let mut stream = OllamaStream::default();
+    stream.push(br#"{"model":"a","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"Bash","arguments":{}}}]},"done":true}"#);
+    assert!(stream
+        .finish()
+        .unwrap_err()
+        .to_string()
+        .contains("No tool was run"));
 }
