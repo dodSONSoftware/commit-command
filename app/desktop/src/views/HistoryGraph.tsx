@@ -150,7 +150,7 @@ export function HistoryGraph({
   reference: string;
   onReference: (reference: string) => void;
   onRefresh?: () => void;
-  onSelect: (oid: string) => void;
+  onSelect: (oid: string | null) => void;
 }) {
   const [graph, setGraph] = useState<
     (ReturnType<typeof layoutPage> & { page: GraphPage }) | null
@@ -636,7 +636,7 @@ export function HistoryGraph({
                             : -1
                       }
                       key={row.commit.oid.hex}
-                      onClick={() => onSelect(row.commit.oid.hex)}
+                      onClick={() => onSelect(selected === row.commit.oid.hex ? null : row.commit.oid.hex)}
                     >
                       <span className="history-lanes">
                         <GraphLines

@@ -175,6 +175,10 @@ it("navigates to virtualized commits with End and keeps keyboard focus on the se
   const first = (
     await screen.findAllByRole("button", { name: /Graph commit/ })
   )[0];
+  fireEvent.click(first);
+  expect(first).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(first);
+  expect(first).toHaveAttribute("aria-pressed", "false");
   first.focus();
   fireEvent.keyDown(first, { key: "End" });
   await waitFor(() =>

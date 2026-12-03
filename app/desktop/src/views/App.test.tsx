@@ -2500,6 +2500,14 @@ it("carries changed repositories through inspection, filtering, and bulk review"
     return result;
   };
   render(<App bridge={bridge} />);
+  const reviewButton = await screen.findByRole("button", { name: "Review bulk commit…" });
+  expect(reviewButton).toBeDisabled();
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Select parent" }));
+  expect(reviewButton).toHaveClass("action-shine");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select clean" }));
+  expect(reviewButton).toBeEnabled();
+  expect(reviewButton).toHaveClass("warning-shine");
+  await userEvent.click(screen.getByRole("button", { name: "Clear selection" }));
   await userEvent.click(await screen.findByRole("button", { name: /With changes/ }));
   expect(screen.queryByRole("checkbox", { name: "Select clean" })).toBeNull();
   await userEvent.click(screen.getByRole("checkbox", { name: "Select shown repositories" }));

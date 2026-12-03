@@ -18,6 +18,9 @@ it("uses one frame callback and inherited offsets for existing and new controls"
   await import("./shine");
   expect(request).toHaveBeenCalledTimes(1);
   const frame = request.mock.calls[0][0] as FrameRequestCallback;
+  frame(1200);
+  expect(document.documentElement.style.getPropertyValue("--button-shine-offset")).toBe("0%");
+  expect(document.documentElement.style.getPropertyValue("--shine-offset")).toBe("-100%");
   frame(2400);
   expect(
     document.documentElement.style.getPropertyValue("--shine-offset"),
@@ -27,7 +30,7 @@ it("uses one frame callback and inherited offsets for existing and new controls"
   ).toBe("50%");
   const control = document.createElement("button");
   document.body.append(control);
-  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenCalledTimes(3);
   frame(4000);
   expect(
     document.documentElement.style.getPropertyValue("--shine-offset"),

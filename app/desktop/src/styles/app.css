@@ -1768,6 +1768,11 @@ footer button {
 }
 
 .tabs > .sidebar-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  padding: 0;
   align-self: center;
   margin: 0 8px 6px 0;
   border: 1px solid color-mix(in srgb, var(--blue) 16%, transparent);
@@ -2843,6 +2848,7 @@ footer button {
 }
 
 /* Status backgrounds carry the tone at 50%; labels remain fully opaque. */
+.bulk-commit :is(.bulk-card-heading, .bulk-repository) .badge,
 .working-state .badge,
 .remote-status .badge {
   --status-color: var(--muted);
@@ -2855,10 +2861,12 @@ footer button {
 .working-state .badge.modified {
   --status-color: var(--red);
 }
+.bulk-commit :is(.bulk-card-heading, .bulk-repository) .badge.success,
 .working-state .badge.success,
 .remote-status .badge.sync-matches {
   --status-color: var(--green);
 }
+.bulk-commit :is(.bulk-card-heading, .bulk-repository) .badge.warning,
 .working-state .badge.warning,
 .remote-status .badge.sync-no-upstream {
   --status-color: var(--yellow);
@@ -3457,6 +3465,9 @@ footer button {
 .bulk-change-count.unknown {
   color: var(--muted);
 }
+button {
+  --shine-offset: var(--button-shine-offset, -100%);
+}
 .filters-pending,
 .action-shine:not(:disabled) {
   position: relative;
@@ -3464,15 +3475,20 @@ footer button {
   border-color: var(--blue);
   box-shadow: 0 0 10px color-mix(in srgb, var(--blue) 45%, transparent);
 }
-.selection-bar .primary.action-shine:enabled,
-.bulk-review-actions .primary.action-shine:enabled,
+.selection-bar button.primary {
+  padding-inline: 1.9em;
+}
+@supports (inline-size: calc-size(max-content, size * 1.2)) {
+  .selection-bar button.primary {
+    padding-inline: 9px;
+    inline-size: calc-size(max-content, size * 1.2);
+  }
+}
 .bulk-operation-review .primary.action-shine:enabled {
   background: #137449;
   border-color: var(--green);
   box-shadow: 0 0 10px color-mix(in srgb, var(--green) 45%, transparent);
 }
-.selection-bar .primary.action-shine:enabled:hover,
-.bulk-review-actions .primary.action-shine:enabled:hover,
 .bulk-operation-review .primary.action-shine:enabled:hover {
   background: #105f3d;
 }
@@ -5106,4 +5122,17 @@ button.pull-review-action:enabled:hover {
   grid-column: 1 / -1;
   grid-row: 4;
   justify-self: start;
+}
+
+.upstream-context {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-inline-start: 8px;
+  max-width: 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.upstream-context code {
+  color: var(--text);
 }

@@ -357,19 +357,25 @@ export function BulkCommit({
     setSelected(ids);
     document.querySelector<HTMLElement>(".bulk-selection-summary")?.focus();
   };
+  const reviewDisabled = !enabled || locked || !selected.length;
+  const blockerNotice = useRef<HTMLParagraphElement>(null);
   const reviewActions = (
     <div className="bulk-review-actions">
       <button
-        type="submit"
+        type={valid ? "submit" : "button"}
         form={formId}
-        className="primary"
-        disabled={!enabled || locked || !valid}
+        className={reviewDisabled ? "primary" : `primary ${valid ? "action-shine" : "warning-shine"}`}
+        disabled={reviewDisabled}
+        onClick={valid ? undefined : () => {
+          const notice = blockerNotice.current;
+          (notice?.querySelector("button") ?? notice)?.focus();
+        }}
       >
         Review {selected.length}{" "}
         {selected.length === 1 ? "repository" : "repositories"}
       </button>
       {!valid && (
-        <p role="status">
+        <p ref={blockerNotice} role="status" tabIndex={-1}>
           {selected.length > 20
             ? "Select at most 20 repositories."
             : !selected.length ? "Select repositories to review."

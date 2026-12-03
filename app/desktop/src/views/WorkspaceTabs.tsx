@@ -109,6 +109,8 @@ export function WorkspaceTabs({
       <nav className="tabs" aria-label="Open tabs">
         <button
           className="sidebar-toggle"
+          aria-label={nav.sidebar_collapsed ? "Show sidebar" : "Hide sidebar"}
+          title={nav.sidebar_collapsed ? "Show sidebar" : "Hide sidebar"}
           aria-expanded={!nav.sidebar_collapsed}
           aria-controls="workspace-sidebar"
           onClick={() =>
@@ -118,7 +120,10 @@ export function WorkspaceTabs({
             }))
           }
         >
-          {nav.sidebar_collapsed ? "Show sidebar" : "Hide sidebar"}
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="18" rx="3.5" />
+            <path d={nav.sidebar_collapsed ? "M7 8v8" : "M9 3v18"} strokeLinecap="round" />
+          </svg>
         </button>
         <button
           ref={overview}

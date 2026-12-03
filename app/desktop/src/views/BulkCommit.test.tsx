@@ -257,7 +257,9 @@ it("explains conflicts, missing status, no changes and missing messages before r
   });
   expect(
     screen.getByRole("button", { name: "Review 3 repositories" }),
-  ).toBeDisabled();
+  ).toHaveClass("warning-shine");
+  review();
+  expect(document.activeElement).toHaveAccessibleName("Resolve conflicts for alpha");
   expect(screen.getAllByText("Conflicts").length).toBeGreaterThan(0);
   expect(screen.getAllByText("Unavailable")[0]).toBeTruthy();
   expect(screen.getAllByText("No eligible changes")[0]).toBeTruthy();
@@ -1169,6 +1171,7 @@ it("jumps from a missing message to its editor and reviews both ready repositori
   const editor = screen.getByLabelText("Repository message · alpha");
   expect(editor).toHaveFocus();
   await userEvent.type(editor, "Finish alpha");
+  expect(screen.getByRole("button", { name: "Review 2 repositories" })).toHaveClass("action-shine");
   expect(screen.getByLabelText("Selected repositories").querySelector("summary")).toHaveTextContent("2 selected · 2 ready");
   review();
   await screen.findByRole("dialog", { name: "Review bulk commit" });

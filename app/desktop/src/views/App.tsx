@@ -2,6 +2,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { CopyFileName } from "./CopyFileName";
 import { RepositoryPaneDivider } from "./RepositoryPaneDivider";
 import { RefreshingOverlay } from "./RefreshingOverlay";
+import { bulkDefaults, bulkReadiness, effectiveBulkMessage } from "./bulkModel";
 import { OverviewActivity } from "./OverviewActivity";
 import { RepositoryWorkingState } from "./RepositoryWorkingState";
 import { activityDateRange } from "./WorkspaceActivity";
@@ -91,6 +92,7 @@ import { BulkCommit } from "./BulkCommit";
 import { scanIsContinuing, WorkspaceScanStatus } from "./WorkspaceScanStatus";
 import { RepositoryIdentityRecovery } from "./RepositoryIdentityRecovery";
 import { useOperationReview } from "./OperationReview";
+import { UpstreamContext } from "./UpstreamContext";
 import { RepositoryRemoteStatus } from "./RepositoryRemoteStatus";
 import { RemoteInspector } from "./RemoteInspector";
 import { OperationHistory } from "./OperationHistory";
@@ -1045,6 +1047,14 @@ function AppContent({ bridge }: { bridge: Bridge }) {
     (target) => target === workspace,
   ).length;
   const repositoryActive = !showOperations && !showActivity && !showBulk;
+  const selectionNeedsAttention = nav.selected.length > 20 || nav.selected.some((id) =>
+    !bulkReadiness(
+      entries.find((entry) => entry.id === id),
+      bulkComposer.configurations[id] ?? bulkDefaults,
+      effectiveBulkMessage(id, nav.drafts[id] ?? "", bulkComposer),
+      entries,
+    ).ready
+  );
   const hiddenSelected = nav.selected.length - selectedShown;
   function selectShown(selected: boolean) {
     const shown = new Set(visible.map((entry) => entry.id));
@@ -2315,7 +2325,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                     </span>
 
                     <button
-                      className={nav.selected.length ? "primary" : undefined}
+                      className={nav.selected.length ? `primary ${selectionNeedsAttention ? "warning-shine" : "action-shine"}` : undefined}
+                      title={selectionNeedsAttention ? "A selected repository needs attention in Bulk Commit." : undefined}
                       disabled={!nav.selected.length}
                       onClick={() =>
                         setNav((current) => ({
@@ -3588,6 +3599,7 @@ function Repository({
           aria-label="Repository sync status"
         >
           <RepositoryRemoteStatus
+            context={<UpstreamContext bridge={bridge} workspace={workspace} worktree={entry.id} snapshot={entry.status} />}
             snapshot={entry.status}
             onConfigureAuthentication={onConfigureAuthentication}
             onPull={onReviewPull}

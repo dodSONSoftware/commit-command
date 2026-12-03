@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Snapshot } from "../services/response.generated";
 
 function compactCheckTime(timestamp: number) {
@@ -16,6 +17,7 @@ export function RepositoryRemoteStatus({
   pullDisabled,
   showDetails = true,
   expanded = false,
+  context,
 }: {
   snapshot?: Snapshot | null;
   compact?: boolean;
@@ -24,6 +26,7 @@ export function RepositoryRemoteStatus({
   pullDisabled?: boolean;
   showDetails?: boolean;
   expanded?: boolean;
+  context?: ReactNode;
 }) {
   const checked =
     typeof snapshot?.upstreamChecked === "number"
@@ -168,6 +171,7 @@ export function RepositoryRemoteStatus({
           {setupLabel ?? label}
         </span>
       )}
+      {context}
       {showDetails &&
         checked &&
         !checking &&

@@ -1,10 +1,12 @@
-fix: scope activity loading and clarify staged removals
+feat: show upstream destinations and highlight bulk review readiness
 
-[0.11.1] Maple Ferret
+[0.12.0] Limestone Ferret
 
-- Confine refresh feedback to the activity card and keep its disclosure accessible.
-- Label staged removals that preserve the local file as “Kept locally.”
-- Cover card loading, focus, and the file status description in renderer tests.
-- Update VERSION, README.md, and CHANGELOG.md for the patch release.
+- Display branch and remote details beside repository sync status.
+- Color review buttons by readiness and focus the first bulk review blocker.
+- Synchronize faster button shine and match readiness pills to Overview.
+- Support history row deselection and use a compact sidebar toggle.
+- Cover review states, shine timing, and history selection in renderer tests.
+- Update VERSION, README.md, and CHANGELOG.md for Limestone Ferret.
 
 developed by Randel Dodson and AI

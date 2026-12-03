@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 - 2026-12-03
+
+- Show the local branch, upstream, remote name, and configured fetch and push addresses beside the repository sync status.
+- Distinguish ready and blocked bulk selections with colored pills and review buttons. The warning button in Bulk Commit focuses the first blocker.
+- Double the shared button shine speed while respecting reduced motion.
+- Click a selected history row again to clear its inspector. Toggle the sidebar with a compact panel icon.
+
 ## 0.11.1 - 2026-12-03
 
 - Keep Overview usable while Workspace commit activity loads by placing the blur and spinner inside the card.
