@@ -1,6 +1,6 @@
 # Commit Command
 
-**Release:** Limestone Ferret — version 0.12.0.
+**Release:** Dirt Ferret — version 0.13.0.
 
 Commit Command (formerly GitFleet) is a macOS desktop app for working across multiple Git repositories. Open a parent folder to see which repositories have changes, inspect diffs and history, prepare individual or bulk commits, and compare branches with their upstreams. Manual workflows work without an AI provider.
 
@@ -51,7 +51,7 @@ app/desktop/src-tauri/target/debug/gitfleet-desktop --data-dir "$HOME/Library/Ap
 
 1. Choose **Open folder…** and select the folder containing your repositories. **Workspace Overview** shows working-tree changes and the last upstream check for each tracked branch.
 2. Open a repository to inspect **Changes**, **History**, or **Remotes**. A clean working tree describes local files. The Sync pill shows the result of comparing the branch with its upstream.
-3. If a check reports **SSH profile required · Configure authentication**, click the pill to open authentication for that repository’s upstream remote. Choose a saved SSH profile and click **Review and assign profile**. If you need a new one, choose **Create SSH profile** and select the known-hosts file, public Ed25519 identity and agent socket. You can reuse one profile across repositories, with a separate assignment for each remote.
+3. If a check reports **SSH profile required · Configure authentication**, click the pill to open authentication for that repository’s upstream remote. Choose a saved SSH profile and click **Review and assign profile**. If you need a new one, choose **Create SSH profile** and select the known-hosts file, public Ed25519 identity. The current macOS session agent is used by default. You can reuse one profile across repositories, with a separate assignment for each remote.
 4. Choose **Check upstream now** in the setup dialog to test this repository, or **Refresh workspace** to check all configured upstreams. **Refresh remotes** reloads the repository’s local connection settings. A failed server check retains its timestamp until another check runs.
 
 Ordinary desktop builds enable controlled Git writes. Individual commits show the selected file versions and message for review. Remote downloads, imports and fast-forward updates have separate review steps. See the [desktop UI guide](docs/DESKTOP_UI_GUIDE.md) and [authentication guide](docs/AUTHENTICATION.md).

@@ -85,7 +85,41 @@ fn path(value: &str) -> Result<PathBuf> {
     }
     Ok(value.into())
 }
+fn session_agent_socket() -> Option<PathBuf> {
+    // Query launchd per operation: the Dock process may have inherited an old socket.
+    #[cfg(target_os = "macos")]
+    if let Ok(output) = std::process::Command::new("/bin/launchctl")
+        .args(["getenv", "SSH_AUTH_SOCK"])
+        .output()
+    {
+        if output.status.success() {
+            if let Ok(value) = std::str::from_utf8(&output.stdout) {
+                let socket = PathBuf::from(value.trim_end_matches('\n'));
+                if socket.is_absolute() {
+                    return Some(socket);
+                }
+            }
+        }
+    }
+    std::env::var_os("SSH_AUTH_SOCK")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
 impl ProfilePolicy {
+    pub(crate) fn profile_tools(
+        &self,
+        options: &TransportOptions,
+        kind: &remote::Transport,
+    ) -> Result<Vec<ToolBinding>> {
+        let mut tools = crate::writes::authentication_tools(options, kind)?;
+        // Operation plans still bind the concrete socket through approval and execution.
+        if matches!(self, Self::Ssh { agent_socket, .. } if agent_socket.is_empty()) {
+            tools.retain(|tool| tool.role != "ssh_agent_socket");
+        }
+        Ok(tools)
+    }
+
     pub(crate) fn options(
         &self,
         base: &TransportOptions,
@@ -124,7 +158,11 @@ impl ProfilePolicy {
                 options.ssh = Some(remote::SshPolicy {
                     known_hosts: path(known_hosts)?,
                     public_identity: path(public_identity)?,
-                    agent_socket: path(agent_socket)?,
+                    agent_socket: if agent_socket.is_empty() {
+                        session_agent_socket().ok_or_else(|| invalid("No SSH agent is advertised by the login session. Check the session agent or choose a custom socket."))?
+                    } else {
+                        path(agent_socket)?
+                    },
                 });
                 remote::Transport::Ssh
             }
@@ -188,7 +226,7 @@ pub(crate) fn effective(
             "Assigned authentication transport does not match destination",
         ));
     }
-    let actual = crate::writes::authentication_tools(&options, &kind)?;
+    let actual = p.policy.profile_tools(&options, &kind)?;
     if actual != p.tools {
         return Err(Error::with_kind(
             ErrorKind::StaleReview,
@@ -245,7 +283,7 @@ pub(crate) fn choices(options: &crate::inspection::ReadOptions) -> Result<Choice
             result.public_identities.sort();
         }
     }
-    if let Some(socket) = std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from) {
+    if let Some(socket) = session_agent_socket() {
         if crate::writes::authentication_agent_available(&socket) {
             result.agent_socket = socket.to_str().map(str::to_owned);
         }
@@ -253,4 +291,45 @@ pub(crate) fn choices(options: &crate::inspection::ReadOptions) -> Result<Choice
     result.notes.push("Choose a nonsecret Git account explicitly. For HTTPS use an existing matching Keychain credential or create it with your approved external Git client; GitFleet never asks for a password or token.".into());
     result.notes.push("Only selected public Ed25519 agent identities are supported. Verify unknown or changed host keys externally; no automatic known_hosts edits.".into());
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::{fs::PermissionsExt, net::UnixListener},
+    };
+
+    #[test]
+    fn session_profile_survives_socket_rotation_but_pinned_binding_changes() {
+        let dir = PathBuf::from("/tmp").join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let known_hosts = dir.join("known_hosts");
+        let public_identity = dir.join("key.pub");
+        fs::write(&known_hosts, "fixture").unwrap();
+        fs::write(&public_identity, format!("ssh-ed25519 {}", "A".repeat(68))).unwrap();
+        let profile = |socket: &str| ProfilePolicy::Ssh {
+            known_hosts: known_hosts.display().to_string(),
+            public_identity: public_identity.display().to_string(),
+            agent_socket: socket.into(),
+        };
+        let bindings = |name: &str| {
+            let socket = dir.join(name);
+            let _listener = UnixListener::bind(&socket).unwrap();
+            fs::set_permissions(&socket, fs::Permissions::from_mode(0o666)).unwrap();
+            let pinned = profile(socket.to_str().unwrap());
+            let (options, kind) = pinned.options(&TransportOptions::default()).unwrap();
+            (
+                profile("").profile_tools(&options, &kind).unwrap(),
+                pinned.profile_tools(&options, &kind).unwrap(),
+            )
+        };
+        let first = bindings("first");
+        let second = bindings("second");
+        assert_eq!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

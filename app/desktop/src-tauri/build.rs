@@ -10,6 +10,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "open_settings",
+            "open_history_viewer",
             "open_ai_suggestions",
             "use_ai_suggestion",
             "set_settings_theme",

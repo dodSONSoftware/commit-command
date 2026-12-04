@@ -628,3 +628,35 @@ fn clean_unstaged_diff_preserves_an_index_with_unpopulated_stat_cache() {
     assert!(String::from_utf8_lossy(&result.patch).contains("+real content change"));
     assert_eq!(before, tree_bytes(&f.repo));
 }
+
+#[test]
+fn historical_document_includes_unchanged_lines_around_a_renamed_file_edit() {
+    let f = Fixture::new();
+    let document = (1..=20).map(|n| format!("Line {n}\n")).collect::<String>();
+    fs::write(f.repo.join("before.txt"), &document).unwrap();
+    f.git(&["add", "before.txt"]);
+    f.git(&["commit", "-qm", "before"]);
+    let parent = oid(&f);
+    f.git(&["mv", "before.txt", "after.txt"]);
+    fs::write(
+        f.repo.join("after.txt"),
+        document.replace("Line 10", "changed"),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "rename and edit"]);
+    fs::write(f.repo.join("after.txt"), "working copy").unwrap();
+    let mode = DiffMode::HistoricalDocument {
+        commit: oid(&f),
+        parent: Some(parent),
+        original_path: Some(path("before.txt")),
+    };
+    let diff = diff::inspect(&f.repo, mode.clone(), Some(&path("after.txt"))).unwrap();
+    let patch = String::from_utf8(diff.patch).unwrap();
+    assert!(patch.contains(" Line 1\n"));
+    assert!(patch.contains("-Line 10\n+changed\n"));
+    assert!(patch.ends_with(" Line 20\n"));
+    assert_eq!(
+        diff::inspect(&f.repo, mode, None).unwrap_err().kind,
+        ErrorKind::InvalidRequest
+    );
+}

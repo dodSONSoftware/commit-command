@@ -2070,6 +2070,15 @@ footer button {
   justify-content: flex-end;
   gap: 0.6rem;
 }
+.operation-review[data-operation="commit"] footer {
+  flex-wrap: wrap;
+}
+.operation-review[data-operation="commit"] footer button {
+  min-height: 44px;
+  min-width: 140px;
+  padding: 10px 20px;
+  font-size: 15px;
+}
 
 .workspace-list-settings {
   display: grid;
@@ -5135,4 +5144,98 @@ button.pull-review-action:enabled:hover {
 }
 .upstream-context code {
   color: var(--text);
+}
+
+.history-preview-heading,
+.history-preview-modes {
+  display: flex;
+  align-items: center;
+}
+.history-preview-heading {
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 1rem 0 0.5rem;
+}
+.history-preview-heading h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.history-preview-modes {
+  margin-left: auto;
+}
+.history-preview-modes button {
+  border-radius: 0;
+  padding: 3px 9px;
+}
+.history-preview-modes button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.history-preview-modes button:last-child {
+  border-radius: 0 5px 5px 0;
+  margin-left: -1px;
+}
+.history-preview-modes button[aria-pressed="true"] {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 15%, var(--bg));
+}
+.history-document {
+  padding: 6px 0;
+}
+.history-document table {
+  font-family: ui-monospace, monospace;
+  font-size: 0.88rem;
+  border-collapse: collapse;
+  min-width: 100%;
+  white-space: pre;
+}
+.history-document td {
+  border: 0;
+  padding: 0 0.35em;
+}
+.history-document td:nth-child(-n + 3) {
+  text-align: right;
+  width: 1%;
+  color: var(--muted);
+  user-select: none;
+}
+.history-document .added {
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+}
+.history-document .removed {
+  background: color-mix(in srgb, var(--red) 15%, transparent);
+}
+.history-expand {
+  display: inline-grid;
+  place-items: center;
+  padding: 4px;
+}
+.history-viewer {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+}
+.history-viewer .history-preview-heading {
+  margin: 0 0 0.75rem;
+}
+.history-viewer h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 1.1rem;
+}
+.history-viewer .history-patch {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+}
+.history-document mark {
+  color: inherit;
+  border-radius: 2px;
+}
+.history-document .added mark {
+  background: color-mix(in srgb, var(--green) 40%, transparent);
+}
+.history-document .removed mark {
+  background: color-mix(in srgb, var(--red) 40%, transparent);
 }

@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
 import type { ActivityReport } from "../services/response.generated";
 import { ActivityCalendar } from "./ActivityCalendar";
 import { utcCalendar } from "./activityDates";
 export function OverviewActivity({
   bridge,
-  suppressOverlay = false,
   workspace,
   enabled,
   revision,
@@ -17,7 +16,6 @@ export function OverviewActivity({
   onOpenActivity,
 }: {
   bridge: Bridge;
-  suppressOverlay?: boolean;
   workspace: string;
   enabled: boolean;
   revision: number;
@@ -31,23 +29,27 @@ export function OverviewActivity({
   const [days, setDays] = useState(() => utcCalendar(new Date()));
   const [report, setReport] = useState<ActivityReport | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
+  const request = useMemo(
+    () =>
+      enabled && !collapsed ? { bridge, workspace, revision, retry } : null,
+    [bridge, workspace, enabled, collapsed, revision, retry],
+  );
+  const [settled, setSettled] = useState<typeof request>(null);
   useEffect(() => {
-    if (!enabled || collapsed) return;
+    if (!request) return;
     let live = true;
     const owner = Symbol("overview activity");
     void Promise.resolve().then(async () => {
       if (!live) return;
       const range = utcCalendar(new Date());
       setDays(range);
-      setLoading(true);
       setError("");
       try {
-        const data = await bridge.request(
+        const data = await request.bridge.request(
           {
             kind: "activity",
-            workspace,
+            workspace: request.workspace,
             worktree: null,
             author: null,
             reference: null,
@@ -63,15 +65,15 @@ export function OverviewActivity({
           setReport(null);
         }
       } finally {
-        if (live) setLoading(false);
+        if (live) setSettled(request);
       }
     });
     return () => {
       live = false;
-      void bridge.cancel(owner).catch(() => undefined);
+      void request.bridge.cancel(owner).catch(() => undefined);
     };
-  }, [bridge, workspace, enabled, collapsed, revision, retry]);
-  const refreshing = enabled && loading && !suppressOverlay;
+  }, [request]);
+  const refreshing = !request || request !== settled;
   const complete = !!report?.complete && report.issues.length === 0;
   return (
     <section
@@ -93,13 +95,6 @@ export function OverviewActivity({
             <p className="muted activity-scope">
               All authors · All local branches · UTC · {days[0]} – {days.at(-1)}
             </p>
-            {!refreshing && (loading || !enabled) && (
-              <p role="status">
-                {!enabled
-                  ? "Activity will refresh when the workspace is ready."
-                  : "Loading workspace activity…"}
-              </p>
-            )}
             {error && (
               <p role="status">
                 Activity unavailable.{" "}

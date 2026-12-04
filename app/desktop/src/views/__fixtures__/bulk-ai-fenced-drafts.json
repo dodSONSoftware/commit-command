@@ -1,0 +1,26 @@
+{
+  "global": {
+    "raw": "```\ndocs: update notes\n\nDocument the `review` workflow.\n```",
+    "message": {
+      "subject": "docs: update notes",
+      "body": "Document the `review` workflow."
+    },
+    "draft_text": null
+  },
+  "a": {
+    "raw": "```\ndocs: update alpha\n\nExplain `alpha` usage.\n```",
+    "message": {
+      "subject": "docs: update alpha",
+      "body": "Explain `alpha` usage."
+    },
+    "draft_text": "docs: update alpha\n\nExplain `alpha` usage."
+  },
+  "b": {
+    "raw": "```\ndocs: update beta\n\nDescribe `beta` setup.\n```",
+    "message": {
+      "subject": "docs: update beta",
+      "body": "Describe `beta` setup."
+    },
+    "draft_text": "docs: update beta\n\nDescribe `beta` setup."
+  }
+}

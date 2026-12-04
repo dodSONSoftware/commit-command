@@ -56,6 +56,40 @@ it("lists the settings sections, with keyboard navigation", async () => {
     screen.queryByText(/AI profiles|advanced AI|configuration backups/i),
   ).toBeNull();
 });
+it("records, remembers and clears the Back shortcut", async () => {
+  const { user } = fixture();
+  const open = () => user.click(screen.getByRole("button", { name: "Settings…" }));
+  const recorder = () => screen.getByRole("button", { name: "Set Back shortcut" });
+  await open();
+  expect(recorder()).toHaveTextContent("Unassigned");
+  await user.click(recorder());
+  fireEvent.keyDown(recorder(), { key: "[", metaKey: true });
+  await user.click(screen.getByRole("button", { name: "Close settings" }));
+  await open();
+  expect(recorder()).toHaveTextContent("Command + [");
+  await user.click(recorder());
+  await user.keyboard("{Escape}");
+  expect(recorder()).toHaveTextContent("Command + [");
+  await user.click(screen.getByRole("button", { name: "Clear shortcut" }));
+  expect(recorder()).toHaveTextContent("Unassigned");
+});
+it.each(["Primary", "Middle", "Secondary", "Back", "Forward"].map((name, button) => ({ name, button })))(
+  "records and remembers the $name mouse button", async ({ name, button }) => {
+    const { user } = fixture();
+    const open = () => user.click(screen.getByRole("button", { name: "Settings…" }));
+    const recorder = () => screen.getByRole("button", { name: "Set Back shortcut" });
+    await open();
+    await user.click(recorder());
+    expect(recorder()).toHaveTextContent("mouse button");
+    fireEvent.mouseDown(recorder(), { button });
+    fireEvent.mouseUp(recorder(), { button });
+    if (button === 0) fireEvent.click(recorder(), { button, detail: 1 });
+    expect(recorder()).toHaveTextContent("Mouse · " + name);
+    await user.click(screen.getByRole("button", { name: "Close settings" }));
+    await open();
+    expect(recorder()).toHaveTextContent("Mouse · " + name);
+  },
+);
 it("changes scale live, resets, and reports a failed save", async () => {
   const { user, onUiScaleChange } = fixture();
   await user.click(screen.getByRole("button", { name: "Settings…" }));

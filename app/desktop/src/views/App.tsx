@@ -20,6 +20,7 @@ import { WorkingStatus } from "./WorkingStatus";
 import { IgnoredFiles } from "./IgnoredFiles";
 import { FileStatus } from "./FileStatus";
 import { WorkspaceChooser } from "./WorkspaceChooser";
+import { useBackNavigation } from "./useBackNavigation";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { SettingsLauncher } from "./SettingsLauncher";
 import { RepositoryIcon } from "./RepositoryIcon";
@@ -1046,6 +1047,8 @@ function AppContent({ bridge }: { bridge: Bridge }) {
   const checkingUpstreamCount = Object.values(checkingUpstreams).filter(
     (target) => target === workspace,
   ).length;
+  const workspaceRefreshing =
+    refreshingOverview || checking || discovering || checkingUpstreamCount > 0;
   const repositoryActive = !showOperations && !showActivity && !showBulk;
   const selectionNeedsAttention = nav.selected.length > 20 || nav.selected.some((id) =>
     !bulkReadiness(
@@ -1286,6 +1289,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       }
     });
   }
+  const navigation = useBackNavigation(loaded.current ? workspace : null, nav, setNav, loading || closing || writeBusy);
   const pullDisabled = !writesEnabled || busy || writeBusy;
   return (
     <div
@@ -1447,6 +1451,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
       </header>
       <div inert={loading} hidden={!workspace}>
         <WorkspaceTabs
+          backNavigation={navigation}
           nav={nav}
           entries={allEntries}
           onChange={setNav}
@@ -1694,7 +1699,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
         />
         <div className="workspace-column">
           {overviewActive &&
-            (refreshingOverview || checking || discovering || checkingUpstreamCount > 0) &&
+            workspaceRefreshing &&
             !loading &&
             !startupFailed && (
               <div
@@ -2133,7 +2138,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
             ) : showActivity && workspace ? (
               <WorkspaceActivity
                 headerDock={headerDock}
-                key={workspace}
+                key={JSON.stringify([workspace, navigation.activityRevision])}
                 bridge={bridge}
                 workspace={workspace}
                 entries={entries}
@@ -2660,8 +2665,7 @@ function AppContent({ bridge }: { bridge: Bridge }) {
                     key={workspace}
                     bridge={bridge}
                     workspace={workspace}
-                    enabled={!loading && !busy && !writeBusy}
-                    suppressOverlay={refreshingOverview}
+                    enabled={!loading && !busy && !writeBusy && !workspaceRefreshing}
                     revision={overviewRevision + resultsRevision}
                     hideZeroDays={nav.overview_hide_zero_days ?? false}
                     onHideZeroDays={(hide) =>
@@ -3932,6 +3936,7 @@ function Repository({
                               {original && `${pathText(original)} → `}
                               {pathText(c.path)}
                             </button>
+                            <FileStatus change={c} source={source} />
                             <button
                               className="file-stage-action"
                               aria-label={`${source === "index" ? "Unstage" : "Stage"} ${pathText(c.path)}`}
@@ -3988,7 +3993,6 @@ function Repository({
                                   Ignore
                                 </button>
                               )}
-                            <FileStatus change={c} source={source} />
                           </div>
                         ))}
                     </details>

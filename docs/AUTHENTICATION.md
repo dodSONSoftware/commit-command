@@ -11,7 +11,7 @@ Authentication is explicit and per remote. GitFleet uses existing credential hel
 1. Open a repository’s **Remotes** tab. Its cards load local destinations automatically; check the actual URL and remote name.
 2. Click **Configure authentication** on the remote card or the SSH setup pill. The dialog shows the destination. If a compatible profile already exists, choose it and click **Review and assign profile**.
 3. For a new profile choose **Create SSH profile** (or **Create profile** for HTTPS). **Find local authentication tools** suggests available file and socket paths. Choose the ones used by this account.
-4. SSH uses a verified known-hosts file, a public Ed25519 identity and its agent socket. If the socket is missing, start the external agent holding the matching key. Edit the saved profile if its socket moved, then review and save the profile to bind the current socket.
+4. SSH uses the selected public Ed25519 identity and verified known-hosts file. Leave the custom socket empty to use the current macOS session agent. Existing explicit paths stay pinned. To switch an existing profile, clear its socket and review and save once. The agent must hold the matching key.
 5. HTTPS uses a credential helper, a nonsecret Git account and an optional CA file for a private server.
 6. Choose **Review profile settings** and approve the profile change. Choose **Review and assign profile** and approve the destination. Each assignment applies to this worktree and remote.
 7. For the upstream remote, choose **Check upstream now** to test access and update the repository’s sync status. Saving the assignment alone only confirms that settings were stored.

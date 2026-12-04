@@ -266,11 +266,15 @@ fn review_bulk_commit_freezes_selection_and_preserves_exclusions() {
     assert!(desktop.call(decision(&plan, true)).is_err());
     assert_eq!(other(), other_before);
 
-    let direct = desktop.call(json!({"kind":"propose","workspace":desktop.workspace,"worktree":desktop.worktree,"request":{
+    let bulk_head = head();
+    let proposal = desktop.call(json!({"kind":"propose","workspace":desktop.workspace,"worktree":desktop.worktree,"request":{
         "kind":"commit","selected":[{"path":{"encoding":"utf8","value":"excluded.txt"},"source":"working_tree"}],
-        "message":"Ordinary direct commit","hooks":"execute","signing":"configured"
+        "message":"Reviewed individual commit","hooks":"execute","signing":"configured"
     }})).unwrap();
-    assert!(matches!(direct.data, Data::Executed(_)));
+    let individual = shown(proposal, "commit");
+    assert_eq!(head(), bulk_head);
+    execute(&mut desktop, &individual);
+    assert_eq!(f.git(&["rev-parse", "HEAD^"]), bulk_head);
     assert_eq!(f.git(&["show", "HEAD:excluded.txt"]), b"excluded");
 }
 

@@ -86,14 +86,33 @@ pub(crate) fn response_schema(context: &Bundle) -> Result<serde_json::Value> {
     };
     Ok(schema)
 }
+fn unfenced_draft(text: &str) -> &str {
+    let Some((opening, rest)) = text.trim().split_once('\n') else {
+        return text;
+    };
+    let fence_len = opening.bytes().take_while(|&byte| byte == b'`').count();
+    if fence_len < 3 || opening[fence_len..].contains('`') {
+        return text;
+    }
+    let (message, closing) = rest.rsplit_once('\n').unwrap_or(("", rest));
+    if closing.trim() == &opening[..fence_len] {
+        message
+    } else {
+        text
+    }
+}
 impl Rules {
     pub(crate) fn validate_message(
         &self,
         completion: &super::provider::Completion,
     ) -> Result<CandidateSet> {
         let text = completion.content.replace("\r\n", "\n");
+        if !safe(&text, 65536) {
+            return Err(invalid());
+        }
+        let text = unfenced_draft(&text);
         let (subject, body) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
-        if subject.trim().is_empty() || !safe(&text, 65536) {
+        if subject.trim().is_empty() {
             return Err(invalid());
         }
         if subject.len() > 16384 || body.len() > 16384 {
@@ -103,7 +122,7 @@ impl Rules {
         // preferences do not make a successfully generated Git message invalid.
         let bulk = self.context.is_bulk()?;
         Ok(CandidateSet {
-            draft_text: (!bulk).then(|| text.clone()),
+            draft_text: (!bulk).then(|| text.to_owned()),
             model: completion.model.clone(),
             elapsed_ms: completion.elapsed_ms,
             input_tokens: completion.input_tokens,
@@ -228,6 +247,66 @@ mod tests {
             snapshot: "snapshot".into(),
             profile_id: "profile".into(),
             profile_revision: "revision".into(),
+        }
+    }
+    #[test]
+    fn strips_only_a_matched_outer_fence_from_ai_drafts() {
+        let message = "docs: explain `git log`\n\nExample:\n```sh\ngit log\n```";
+        for opening in ["```", "```markdown"] {
+            let wrapped = format!("\n{opening}\n{message}\n```\n");
+            let result = rules()
+                .validate_message(&super::super::provider::Completion {
+                    model: "fixture".into(),
+                    content: wrapped.replace('\n', "\r\n"),
+                    elapsed_ms: 1,
+                    input_tokens: None,
+                    output_tokens: None,
+                })
+                .unwrap();
+            assert_eq!(result.draft_text.as_deref(), Some(message));
+            assert_eq!(
+                result.candidates[0].candidate.message.subject,
+                "docs: explain `git log`"
+            );
+        }
+        assert_eq!(unfenced_draft(message), message);
+        assert_eq!(unfenced_draft("```\nunfinished"), "```\nunfinished");
+        assert_eq!(unfenced_draft("```\n```"), "");
+    }
+    #[test]
+    fn bulk_commit_strips_outer_fences_from_shared_and_per_repository_messages() {
+        let repository_rules = rules();
+        let mut shared_rules = repository_rules.clone();
+        let mut payload: serde_json::Value =
+            serde_json::from_str(&shared_rules.context.payload).unwrap();
+        payload["bulk"] = true.into();
+        shared_rules.context.payload = payload.to_string();
+
+        // The Bulk Commit form test replays these same native response fields.
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../desktop/src/views/__fixtures__/bulk-ai-fenced-drafts.json"
+        ))
+        .unwrap();
+        for (id, case) in cases.as_object().unwrap() {
+            let rules = if id == "global" {
+                &shared_rules
+            } else {
+                &repository_rules
+            };
+            let result = rules
+                .validate_message(&super::super::provider::Completion {
+                    model: "fixture".into(),
+                    content: case["raw"].as_str().unwrap().into(),
+                    elapsed_ms: 1,
+                    input_tokens: None,
+                    output_tokens: None,
+                })
+                .unwrap();
+            assert_eq!(
+                serde_json::json!(result.candidates[0].candidate.message),
+                case["message"]
+            );
+            assert_eq!(serde_json::json!(result.draft_text), case["draft_text"]);
         }
     }
     #[test]

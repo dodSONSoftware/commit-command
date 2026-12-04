@@ -139,6 +139,7 @@ export function useOperationReview(bridge: Bridge, scope: string) {
       {display && display.operation && (
         <dialog
           className={`operation-review${display.operation === "bulk_commit" ? " bulk-operation-review" : ""}`}
+          data-operation={display.operation}
           ref={dialog}
           aria-label={display.title}
           onCancel={(event) => {

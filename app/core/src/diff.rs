@@ -16,6 +16,11 @@ pub enum DiffMode {
         commit: ObjectId,
         parent: Option<ObjectId>,
     },
+    HistoricalDocument {
+        commit: ObjectId,
+        parent: Option<ObjectId>,
+        original_path: Option<NativePath>,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "application-services", derive(schemars::JsonSchema))]
@@ -150,7 +155,11 @@ fn args(s: &Session<'_>, mode: &DiffMode, patch: bool) -> Result<Vec<std::ffi::O
             args.push("--cached".into());
         }
         DiffMode::Unstaged => {}
-        DiffMode::Historical { commit, parent } => {
+        DiffMode::Historical { commit, parent }
+        | DiffMode::HistoricalDocument { commit, parent, .. } => {
+            if patch && matches!(mode, DiffMode::HistoricalDocument { .. }) {
+                args.extend(strings(&["--unified=1000000000"]));
+            }
             let detail = crate::history::commit_in(s, commit)?;
             if detail.parents.is_empty() {
                 if parent.is_some() {
@@ -206,10 +215,27 @@ pub fn inspect_with_options(
 ) -> Result<Diff> {
     inspection::read(repo, options, |s| {
         let relative = path.map(NativePath::relative).transpose()?;
+        let original = if let DiffMode::HistoricalDocument { original_path, .. } = &mode {
+            if relative.is_none() {
+                return Err(Error::with_kind(
+                    ErrorKind::InvalidRequest,
+                    "Select a file for inline changes",
+                ));
+            }
+            original_path
+                .as_ref()
+                .map(NativePath::relative)
+                .transpose()?
+        } else {
+            None
+        };
         let mut metadata_args = args(s, &mode, false)?;
         let mut patch_args = args(s, &mode, true)?;
         for args in [&mut metadata_args, &mut patch_args] {
             args.push("--".into());
+            if let Some(original) = &original {
+                args.push(original.as_os_str().to_owned());
+            }
             if let Some(relative) = &relative {
                 args.push(relative.as_os_str().to_owned());
             }

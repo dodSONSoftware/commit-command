@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { value, type Bridge } from "../services/bridge";
-import type { Commit, Diff, NativePath } from "../services/response.generated";
+import type { Commit, Diff } from "../services/response.generated";
 import { bytes, pathText } from "../stores/model";
+
+import { HistoryPatch, HistoryModes } from "./HistoryPreview";
+import { useHistoryView } from "./useHistoryView";
+import { HistoryDocument } from "./HistoryDocument";
 
 export function commitIdentity(raw: number[]) {
   return bytes(raw).replace(/ -?\d+ [+-]\d{4}$/, "") || "Unknown author";
@@ -185,7 +189,7 @@ export function HistoryInspector({
           </p>
         ) : (
           <HistoryComparison
-            key={selectedParent?.hex ?? "root"}
+            key={`${commit.oid.hex}/${selectedParent?.hex ?? "root"}`}
             bridge={bridge}
             act={act}
             workspace={workspace}
@@ -199,42 +203,6 @@ export function HistoryInspector({
   );
 }
 
-function HistoryPatch({ patch }: { patch: number[] }) {
-  const content = useMemo(() => {
-    const text = bytes(patch);
-    if (!text)
-      return "No textual changes to display. This may be a binary, mode-only, or empty change.";
-    // Keep large patches selectable without creating thousands of extra DOM nodes.
-    if (text.length > 120_000) return text;
-    const runs: { kind: string; text: string }[] = [];
-    let inHunk = false;
-    for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-      if (line.startsWith("diff --git ")) inHunk = false;
-      if (line.startsWith("@@")) inHunk = true;
-      const kind = line.startsWith("@@")
-        ? "hunk"
-        : inHunk && line.startsWith("+")
-          ? "addition"
-          : inHunk && line.startsWith("-")
-            ? "deletion"
-            : "context";
-      const last = runs.at(-1);
-      if (last?.kind === kind) last.text += line;
-      else runs.push({ kind, text: line });
-    }
-    return runs.map((run, i) => (
-      <span key={i} className={`patch-${run.kind}`}>
-        {run.text}
-      </span>
-    ));
-  }, [patch]);
-  return (
-    <pre className="history-patch" tabIndex={0} aria-label="Commit diff">
-      {content}
-    </pre>
-  );
-}
-
 function HistoryComparison({
   bridge,
   act,
@@ -243,9 +211,13 @@ function HistoryComparison({
   commit,
   parent,
 }: Context & { commit: Commit; parent: Commit["oid"] | null }) {
+  const guard = useRef<HTMLDialogElement>(null);
+  const [expandError, setExpandError] = useState("");
   const [comparison, setComparison] = useState<Diff | null>(null);
   const [fileDiff, setFileDiff] = useState<Diff | null>(null);
-  const [path, setPath] = useState<NativePath | null>(null);
+  const [selected, setSelected] = useState<Diff["files"][number] | null>(null);
+  const path = selected?.path ?? null;
+  const [inline, setInline] = useHistoryView(!!path);
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -283,12 +255,22 @@ function HistoryComparison({
             kind: "diff",
             workspace,
             worktree,
-            mode: { kind: "historical", commit: commit.oid, parent },
+            mode: inline
+              ? {
+                  kind: "historical_document",
+                  commit: commit.oid,
+                  parent,
+                  original_path: selected?.original_path,
+                }
+              : { kind: "historical", commit: commit.oid, parent },
             path,
           }),
           "diff",
         );
-        if (live) setFileDiff(result);
+        if (live) {
+          setFileDiff(result);
+          setFileError("");
+        }
       } catch (e) {
         if (live) setFileError(String(e));
       }
@@ -296,7 +278,18 @@ function HistoryComparison({
     return () => {
       live = false;
     };
-  }, [bridge, act, workspace, worktree, commit, parent, path, fileRevision]);
+  }, [
+    bridge,
+    act,
+    workspace,
+    worktree,
+    commit,
+    parent,
+    path,
+    selected,
+    inline,
+    fileRevision,
+  ]);
   if (error)
     return (
       <>
@@ -312,9 +305,15 @@ function HistoryComparison({
       </>
     );
   if (!comparison) return <p role="status">Loading comparison…</p>;
-  const shown = path ? fileDiff : comparison;
-  const choose = (next: NativePath | null) => {
-    setPath(next);
+  const expectedMode = inline ? "historical_document" : "historical";
+  const shown = path
+    ? fileDiff?.mode.kind === expectedMode
+      ? fileDiff
+      : null
+    : comparison;
+  const choose = (next: typeof selected) => {
+    if (next === selected) return;
+    setSelected(next);
     setFileDiff(null);
     setFileError("");
   };
@@ -333,7 +332,7 @@ function HistoryComparison({
           <button
             key={i}
             aria-pressed={JSON.stringify(path) === JSON.stringify(file.path)}
-            onClick={() => choose(file.path)}
+            onClick={() => choose(file)}
           >
             <span>
               {pathText(file.path)}
@@ -345,7 +344,67 @@ function HistoryComparison({
           </button>
         ))}
       </nav>
-      <h4>{path ? pathText(path) : "All changes"}</h4>
+      <div className="history-preview-heading">
+        <h4>{path ? pathText(path) : "All changes"}</h4>
+        <HistoryModes
+          inline={inline}
+          singleFile={!!path}
+          onChange={(next) => {
+            if (next === inline) return;
+            setFileDiff(null);
+            setFileError("");
+            setInline(next);
+          }}
+        />
+        {bridge.openHistoryViewer && (
+          <button
+            className="history-expand"
+            aria-label="Expand document"
+            title="Expand document"
+            onClick={async () => {
+              guard.current?.showModal();
+              setExpandError("");
+              try {
+                await bridge.openHistoryViewer!({
+                  workspace,
+                  worktree,
+                  commit: { kind: "historical", commit: commit.oid, parent },
+                  file: selected,
+                  title: path ? pathText(path) : "All changes",
+                  theme: document.documentElement.dataset.theme ?? "system",
+                });
+              } catch (e) {
+                setExpandError(String(e));
+              } finally {
+                guard.current?.close();
+              }
+            }}
+          >
+            <svg
+              aria-hidden="true"
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            >
+              <path d="M9 2h5v5M14 2l-5 5M7 14H2V9m0 5 5-5" />
+            </svg>
+          </button>
+        )}
+        <dialog
+          ref={guard}
+          className="settings-owner-guard"
+          aria-label="Expanded document is open"
+          onCancel={(e) => e.preventDefault()}
+        >
+          <span className="sr-only">
+            Close the document window to return to History.
+          </span>
+        </dialog>
+      </div>
+      {expandError && <p role="alert">{expandError}</p>}
       {fileError ? (
         <>
           <p role="alert">Could not load file changes: {fileError}</p>
@@ -363,7 +422,11 @@ function HistoryComparison({
           {path && !shown.complete && (
             <p role="status">File changes are partial.</p>
           )}
-          <HistoryPatch patch={shown.patch} />
+          {inline ? (
+            <HistoryDocument patch={shown.patch} />
+          ) : (
+            <HistoryPatch patch={shown.patch} />
+          )}
         </>
       ) : (
         <p role="status">Loading file changes…</p>

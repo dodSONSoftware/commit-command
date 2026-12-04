@@ -1,24 +1,24 @@
 use tauri::{Runtime, WebviewWindow};
 
 /// The main renderer's modal guard blocks workspace input until this owned window closes.
-pub(super) async fn present_settings<R: Runtime>(
+pub(super) async fn present<R: Runtime>(
     parent: &WebviewWindow<R>,
-    settings: &WebviewWindow<R>,
+    dialog: &WebviewWindow<R>,
 ) -> Result<(), String> {
     let (closed, receive) = std::sync::mpsc::channel();
-    settings.on_window_event(move |event| {
+    dialog.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let _ = closed.send(());
         }
     });
-    settings
+    dialog
         .show()
-        .and_then(|()| settings.set_focus())
+        .and_then(|()| dialog.set_focus())
         .map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         receive
             .recv()
-            .map_err(|_| "Settings close was interrupted".to_owned())
+            .map_err(|_| "Dialog close was interrupted".to_owned())
     })
     .await
     .map_err(|e| e.to_string())??;

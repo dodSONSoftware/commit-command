@@ -10,6 +10,7 @@ import {
   act as reactAct,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import fencedDrafts from "./__fixtures__/bulk-ai-fenced-drafts.json";
 import { BulkCommit } from "./BulkCommit";
 import { initialBulkComposer } from "../stores/model";
 import type { Bridge, BulkProgress, Payload } from "../services/bridge";
@@ -719,137 +720,173 @@ it("shows workspace health even with selected repositories and disables AI Assis
   ).toBeVisible();
 });
 
+function mockAiJobs(
+  request: ReturnType<typeof setup>["request"],
+  drafts: (id: string) => {
+    message: { subject: string; body: string };
+    draft_text?: string | null;
+    progress?: { message: string };
+  },
+) {
+  const original = request.getMockImplementation()!;
+  let active = "";
+  request.mockImplementation(async (r) => {
+    if (r.kind === "effective_ai_settings")
+      return {
+        kind: "effective_ai_settings",
+        value: {
+          connection: {
+            id: "c",
+            revision: "r",
+            name: "Local",
+            provider: "compatible",
+            endpoint: "http://127.0.0.1:1/",
+            endpoint_approval: "",
+            timeout_ms: 3000,
+          },
+          profile: {
+            id: "p",
+            revision: "r",
+            name: "Profile",
+            connection: "c",
+            model: "model",
+            system_message: "",
+            parameters: {},
+            template: "t",
+            context_bytes: 16384,
+          },
+          template: {
+            id: "t",
+            revision: "r",
+            name: "Plain",
+            examples: [],
+            rules: {
+              style: "plain",
+              subject_max_chars: 72,
+              allowed_types: [],
+              allow_scope: false,
+              forbid_trailing_period: false,
+              instructions: "",
+            },
+          },
+          instructions: [],
+        },
+      };
+    if (r.kind === "preview_ai_context")
+      return {
+        kind: "ai_context",
+        value: {
+          snapshot_fingerprint: "s",
+          generation: "g",
+          bundle: {
+            payload: "",
+            fingerprint: "c",
+            complete: true,
+            accounting: [],
+            warnings: [],
+          },
+        },
+      };
+    if (
+      r.kind === "review_bulk_ai_messages" ||
+      r.kind === "review_ai_messages"
+    ) {
+      active = r.kind === "review_bulk_ai_messages" ? "global" : r.worktree;
+      return {
+        kind: "executed",
+        value: {
+          result: null,
+          ai_job_id: active,
+          ai_request_fingerprint: active,
+        },
+      };
+    }
+    if (r.kind === "ai_jobs") {
+      const draft = drafts(active);
+      return {
+        kind: "ai_jobs",
+        value: [
+          {
+            id: active,
+            phase: "complete",
+            progress: draft.progress,
+            review: {
+              fingerprint: active,
+              endpoint: "http://localhost/",
+              route: "/chat",
+              model: "test",
+              purpose: "assisted_messages",
+              request_bytes: 2,
+              authentication: "none",
+              unencrypted: true,
+            },
+            result: {
+              kind: "candidates",
+              value: {
+                draft_text: draft.draft_text,
+                model: "test",
+                elapsed_ms: 1,
+                context_fingerprint: "c",
+                snapshot_fingerprint: "s",
+                context_complete: true,
+                warnings: [],
+                candidates: [
+                  {
+                    valid: true,
+                    validation_errors: [],
+                    unreported_chunks: [],
+                    candidate: {
+                      message: draft.message,
+                      rationale: "",
+                      summary: "",
+                      concerns: [],
+                      covered_chunks: [],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      };
+    }
+    return original(r);
+  });
+}
+
+it("shows the unfenced shared and repository AI drafts in all three message boxes", async () => {
+  const f = setup({ selected: ["a", "b"], initialDrafts: {} });
+  mockAiJobs(f.request, (id) => {
+    const draft = Object.entries(fencedDrafts).find(([key]) => key === id)?.[1];
+    if (!draft) throw new Error("Unexpected AI job " + id);
+    return { ...draft, progress: { message: draft.raw } };
+  });
+  shared("");
+  fireEvent(window, new Event("focus"));
+  const assist = screen.getAllByRole("button", { name: "AI Assist" })[0];
+  await waitFor(() => expect(assist).toBeEnabled());
+  fireEvent.click(assist);
+  await waitFor(() => {
+    expect(screen.getByRole("textbox", { name: "Shared commit message" })).toHaveValue(
+      "docs: update notes\n\nDocument the `review` workflow.\n",
+    );
+    expect(screen.getByRole("textbox", { name: "Repository message · alpha" })).toHaveValue(
+      "docs: update alpha\n\nExplain `alpha` usage.",
+    );
+    expect(screen.getByRole("textbox", { name: "Repository message · beta" })).toHaveValue(
+      "docs: update beta\n\nDescribe `beta` setup.",
+    );
+  });
+});
+
 it.each([false, true])(
   "generates local drafts with sharing enabled=%s without committing",
   async (sharing) => {
     const f = setup({ selected: ["a", "b"], initialDrafts: {} });
-    const original = f.request.getMockImplementation()!;
-    let active = "";
-    f.request.mockImplementation(async (r) => {
-      if (r.kind === "effective_ai_settings")
-        return {
-          kind: "effective_ai_settings",
-          value: {
-            connection: {
-              id: "c",
-              revision: "r",
-              name: "Local",
-              provider: "compatible",
-              endpoint: "http://127.0.0.1:1/",
-              endpoint_approval: "",
-              timeout_ms: 3000,
-            },
-            profile: {
-              id: "p",
-              revision: "r",
-              name: "Profile",
-              connection: "c",
-              model: "model",
-              system_message: "",
-              parameters: {},
-              template: "t",
-              context_bytes: 16384,
-            },
-            template: {
-              id: "t",
-              revision: "r",
-              name: "Plain",
-              examples: [],
-              rules: {
-                style: "plain",
-                subject_max_chars: 72,
-                allowed_types: [],
-                allow_scope: false,
-                forbid_trailing_period: false,
-                instructions: "",
-              },
-            },
-            instructions: [],
-          },
-        };
-      if (r.kind === "preview_ai_context")
-        return {
-          kind: "ai_context",
-          value: {
-            snapshot_fingerprint: "s",
-            generation: "g",
-            bundle: {
-              payload: "",
-              fingerprint: "c",
-              complete: true,
-              accounting: [],
-              warnings: [],
-            },
-          },
-        };
-      if (
-        r.kind === "review_bulk_ai_messages" ||
-        r.kind === "review_ai_messages"
-      ) {
-        active = r.kind === "review_bulk_ai_messages" ? "global" : r.worktree;
-        return {
-          kind: "executed",
-          value: {
-            result: null,
-            ai_job_id: active,
-            ai_request_fingerprint: active,
-          },
-        };
-      }
-      if (r.kind === "ai_jobs")
-        return {
-          kind: "ai_jobs",
-          value: [
-            {
-              id: active,
-              phase: "complete",
-              review: {
-                fingerprint: active,
-                endpoint: "http://localhost/",
-                route: "/chat",
-                model: "test",
-                purpose: "assisted_messages",
-                request_bytes: 2,
-                authentication: "none",
-                unencrypted: true,
-              },
-              result: {
-                kind: "candidates",
-                value: {
-                  draft_text:
-                    active === "b"
-                      ? "b subject\nb body\n\nGlobal\nSigned: example"
-                      : undefined,
-                  model: "test",
-                  elapsed_ms: 1,
-                  context_fingerprint: "c",
-                  snapshot_fingerprint: "s",
-                  context_complete: true,
-                  warnings: [],
-                  candidates: [
-                    {
-                      valid: true,
-                      validation_errors: [],
-                      unreported_chunks: [],
-                      candidate: {
-                        message: {
-                          subject: active + " subject",
-                          body: active === "b" ? "b body" : "",
-                        },
-                        rationale: "",
-                        summary: "",
-                        concerns: [],
-                        covered_chunks: [],
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          ],
-        };
-      return original(r);
-    });
+    mockAiJobs(f.request, (id) => ({
+      message: { subject: id + " subject", body: id === "b" ? "b body" : "" },
+      draft_text: id === "b" ? "b subject\nb body\n\nGlobal\nSigned: example" : undefined,
+    }));
     if (sharing) shared("");
     fireEvent.change(screen.getByLabelText("Content · alpha"), {
       target: { value: "index_only" },

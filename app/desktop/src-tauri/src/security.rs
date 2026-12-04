@@ -15,6 +15,7 @@ pub fn authorize(label: &str, url: &Url, required: &str) -> Result<(), String> {
         && url.port() == Some(1420);
     let path = match required {
         "main" => url.path().is_empty() || url.path() == "/" || url.path() == "/index.html",
+        "history-viewer" => url.path() == "/history-viewer.html",
         "settings" | "ai-suggestions" => url.path() == "/settings.html",
         _ => false,
     };

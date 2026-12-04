@@ -1589,6 +1589,61 @@ it("clears a layout-save error after a successful retry", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("retraces workspace pages with Back and the configured shortcut", async () => {
+  const { bridge } = fake(true);
+  const user = userEvent.setup();
+  render(<App bridge={bridge} />);
+  const back = await screen.findByRole("button", { name: "Back" });
+  expect(back).toBeDisabled();
+  await user.click(await screen.findByRole("button", { name: "parent" }));
+  await user.click(screen.getByRole("tab", { name: "History" }));
+  await user.click(screen.getByRole("button", { name: "Bulk Commit" }));
+  await user.click(back);
+  expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+  localStorage.setItem("commit-command.navigation.back", "B");
+  try {
+    fireEvent.keyDown(screen.getByPlaceholderText("Message, author, ref or SHA"), { key: "b" });
+    expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(window, { key: "b" });
+    expect(screen.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(window, { key: "b" });
+    expect(screen.getByRole("heading", { name: "Workspace Overview" })).toBeVisible();
+    expect(back).toBeDisabled();
+  } finally {
+    localStorage.removeItem("commit-command.navigation.back");
+  }
+});
+it("uses the assigned mouse button to go back one workspace location per press", async () => {
+  const { bridge } = fake(true);
+  const user = userEvent.setup();
+  render(<App bridge={bridge} />);
+  await user.click(await screen.findByRole("button", { name: "parent" }));
+  await user.click(screen.getByRole("tab", { name: "History" }));
+  localStorage.setItem("commit-command.navigation.back", "Mouse · Back");
+  try {
+    fireEvent.mouseDown(window, { button: 4 });
+    expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.mouseDown(window, { button: 3 });
+    fireEvent.mouseUp(window, { button: 3 });
+    fireEvent(window, new MouseEvent("auxclick", { button: 3 }));
+    expect(screen.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true");
+  } finally {
+    localStorage.removeItem("commit-command.navigation.back");
+  }
+});
+it("restores the previous activity view before returning to Overview", async () => {
+  const { bridge } = fake();
+  const user = userEvent.setup();
+  render(<App bridge={bridge} />);
+  await user.click(await screen.findByRole("button", { name: "Workspace Activity" }));
+  await user.click(await screen.findByRole("button", { name: "By repository" }));
+  const back = screen.getByRole("button", { name: "Back" });
+  await user.click(back);
+  expect(screen.getByRole("button", { name: "Timeline" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(back);
+  expect(screen.getByRole("heading", { name: "Workspace Overview" })).toBeVisible();
+  expect(back).toBeDisabled();
+});
 it("places staging with its group and review beside the message", async () => {
   const { bridge } = fake(true);
   render(<App bridge={bridge} />);
@@ -2876,6 +2931,7 @@ it("shows inline Overview refresh progress until the local scan completes", asyn
       : original(request, owner);
   fireEvent.click(refresh);
   expect(screen.getByText("Updating workspace…")).toBeVisible();
+  expect(screen.getByText("Refreshing workspace activity…")).toBeVisible();
   expect(
     screen.queryByRole("dialog", { name: "Refreshing workspace" }),
   ).toBeNull();
@@ -3089,6 +3145,32 @@ it.each([
     expect(document.querySelector(".operation-feedback")).toBeNull();
   },
 );
+
+it("shows each unstaged file’s status before its Stage and Ignore actions", async () => {
+  const { bridge } = fake(true);
+  const original = bridge.request;
+  bridge.request = async (request) => {
+    const result = await original(request);
+    if (result.kind === "inventory") {
+      const status = result.value.entries[0].status!;
+      status.changes.push({
+        ...status.changes[0],
+        path: { encoding: "utf8", value: "new.txt" },
+        index: "?",
+        worktree: "?",
+      });
+      status.counts.untracked++;
+    }
+    return result;
+  };
+  render(<App bridge={bridge} />);
+  await userEvent.click(await screen.findByRole("button", { name: "parent" }));
+  for (const [name, status] of [["file.txt", "Modified"], ["new.txt", "Untracked"]]) {
+    const stage = screen.getByRole("button", { name: `Stage ${name}` });
+    expect(Array.from(stage.parentElement!.children, (child) => child.textContent))
+      .toEqual(["", name, status, "Stage", "Ignore"]);
+  }
+});
 
 it("adds an untracked file to gitignore from its row and refreshes inclusion without staging", async () => {
   const { bridge, requests } = fake(true);

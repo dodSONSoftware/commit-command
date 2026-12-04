@@ -26,7 +26,9 @@ export function WorkspaceTabs({
   repositoryActive,
   onSelect,
   onPathAction,
+  backNavigation,
 }: {
+  backNavigation?: { back: () => void; available: boolean };
   nav: DesktopState;
   entries: StoredWorktree[];
   onChange: Dispatch<SetStateAction<DesktopState>>;
@@ -125,6 +127,11 @@ export function WorkspaceTabs({
             <path d={nav.sidebar_collapsed ? "M7 8v8" : "M9 3v18"} strokeLinecap="round" />
           </svg>
         </button>
+        {backNavigation && (
+          <button type="button" disabled={!backNavigation.available} onClick={backNavigation.back} aria-label="Back" title="Go back">
+            ← Back
+          </button>
+        )}
         <button
           ref={overview}
           className={`overview-tab ${overviewActive ? "active" : ""}`}

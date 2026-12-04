@@ -45,7 +45,7 @@ impl Application {
                     return Err(invalid("Profile name already exists"));
                 }
                 let (options, kind) = policy.options(&self.writes.authentication_options())?;
-                let tools = crate::writes::authentication_tools(&options, &kind)?;
+                let tools = policy.profile_tools(&options, &kind)?;
                 next.profiles.retain(|p| p.id != id);
                 checked.push(id.clone());
                 next.profiles.push(auth::Profile {
@@ -93,7 +93,7 @@ impl Application {
                     let (options, kind) =
                         p.policy.options(&self.writes.authentication_options())?;
                     if kind != resolved.transport
-                        || crate::writes::authentication_tools(&options, &kind)? != p.tools
+                        || p.policy.profile_tools(&options, &kind)? != p.tools
                     {
                         return Err(invalid(
                             "Profile transport or tools changed; review the profile again",
@@ -163,7 +163,7 @@ impl Application {
                 .find(|p| &p.id == id)
                 .ok_or_else(stale)?;
             let (options, kind) = p.policy.options(&self.writes.authentication_options())?;
-            if crate::writes::authentication_tools(&options, &kind)? != p.tools {
+            if p.policy.profile_tools(&options, &kind)? != p.tools {
                 return Err(stale());
             }
         }

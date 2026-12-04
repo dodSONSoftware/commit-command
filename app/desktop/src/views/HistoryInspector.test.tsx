@@ -9,9 +9,13 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { HistoryInspector } from "./HistoryInspector";
+import { HistoryDocument } from "./HistoryDocument";
 import type { Bridge, Payload } from "../services/bridge";
 import type { Commit, NativePath } from "../services/response.generated";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 const encode = (s: string) => Array.from(new TextEncoder().encode(s));
 const oid = { format: "sha1" as const, hex: "1".repeat(40) };
 const parent = { ...oid, hex: "2".repeat(40) };
@@ -27,7 +31,11 @@ const commit: Commit = {
   committer_time: 1,
   message: encode("Subject\n\nMessage body"),
 };
-function setup(parents: Commit["parents"] = [], allPatch = "All patches") {
+function setup(
+  parents: Commit["parents"] = [],
+  allPatch = "All patches",
+  openHistoryViewer?: Bridge["openHistoryViewer"],
+) {
   const request = vi.fn<Bridge["request"]>(async (r) => {
     if (r.kind === "commit")
       return { kind: "commit", value: { ...commit, parents } };
@@ -48,6 +56,7 @@ function setup(parents: Commit["parents"] = [], allPatch = "All patches") {
     throw new Error("Unexpected request");
   });
   const bridge: Bridge = {
+    openHistoryViewer,
     epoch: 1,
     request,
     capabilities: async () => ({ writes_enabled: true }),
@@ -182,4 +191,118 @@ it("colors unified diff hunks while preserving patch text and file headers", asy
   expect(diff.querySelector(".patch-addition")?.textContent).toBe("+new\n");
   expect(diff.querySelector(".patch-deletion")?.textContent).toBe("-old\n");
   expect(diff.querySelector(".patch-hunk")?.textContent).toBe("@@ -1 +1 @@\n");
+});
+
+it("switches a single file to a numbered document and returns All files to Patch", async () => {
+  const { Harness, request } = setup();
+  const original = request.getMockImplementation()!;
+  request.mockImplementation(async (r) => {
+    const result = await original(r);
+    if (
+      r.kind === "diff" &&
+      r.mode.kind === "historical_document" &&
+      result.kind === "diff"
+    )
+      result.value.patch = encode(
+        "@@ -1,3 +1,3 @@\n first\n-old\n+new\n last\n",
+      );
+    return result;
+  });
+  render(<Harness />);
+  await screen.findByText("All patches");
+  const inline = screen.getByRole("button", { name: "Inline" });
+  const patch = screen.getByRole("button", { name: "Patch" });
+  expect(inline).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "one.txt · Added" }));
+  await screen.findByText("File patch");
+  fireEvent.click(inline);
+  const view = await screen.findByRole("region", {
+    name: "Document with inline changes",
+  });
+  expect(
+    Array.from(view.querySelectorAll("tbody tr"), (row) =>
+      Array.from(row.querySelectorAll("td"), (td) => td.textContent),
+    ),
+  ).toEqual([
+    ["1", "1", " ", "first"],
+    ["2", "", "-", "old"],
+    ["", "2", "+", "new"],
+    ["3", "3", " ", "last"],
+  ]);
+  expect(inline).toHaveAttribute("aria-pressed", "true");
+  expect(patch).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(patch);
+  await screen.findByText("File patch");
+  fireEvent.click(inline);
+  await screen.findByText("first");
+  fireEvent.click(screen.getByRole("button", { name: "All files (1)" }));
+  expect(patch).toHaveAttribute("aria-pressed", "true");
+  expect(inline).toBeDisabled();
+  expect(screen.getByText("All patches")).toBeTruthy();
+  cleanup();
+  render(<Harness />);
+  await screen.findByText("All patches");
+  fireEvent.click(screen.getByRole("button", { name: "one.txt · Added" }));
+  await screen.findByRole("region", { name: "Document with inline changes" });
+  fireEvent.click(screen.getByRole("button", { name: "Patch" }));
+  await screen.findByText("File patch");
+  cleanup();
+  render(<Harness />);
+  await screen.findByText("All patches");
+  fireEvent.click(screen.getByRole("button", { name: "one.txt · Added" }));
+  await screen.findByText("File patch");
+});
+
+it("emphasizes separate intraline edits and preserves all source text", () => {
+  const patch =
+    "@@ -1,2 +1,3 @@\n-let abc = 12;\n-old 🌏\n+let axc = 42;\n+old 🌙\n+extra\n";
+  const { container } = render(<HistoryDocument patch={encode(patch)} />);
+  const lines = Array.from(
+    container.querySelectorAll("tbody tr"),
+    (row) => row.lastElementChild!,
+  );
+  expect(
+    lines.map((cell) =>
+      Array.from(cell.querySelectorAll("mark"), (mark) => mark.textContent),
+    ),
+  ).toEqual([["b", "1"], ["🌏"], ["x", "4"], ["🌙"], []]);
+  expect(lines.map((cell) => cell.textContent)).toEqual([
+    "let abc = 12;",
+    "old 🌏",
+    "let axc = 42;",
+    "old 🌙",
+    "extra",
+  ]);
+});
+
+it("keeps the workspace modal until the expanded document closes", async () => {
+  let close!: () => void;
+  const open = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        close = resolve;
+      }),
+  );
+  const { Harness } = setup([parent], "All patches", open);
+  render(<Harness />);
+  await screen.findByText("All patches");
+  fireEvent.click(screen.getByRole("button", { name: "one.txt · Added" }));
+  await screen.findByText("File patch");
+  fireEvent.click(screen.getByRole("button", { name: "Inline" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand document" }));
+  const guard = screen.getByRole("dialog", {
+    name: "Expanded document is open",
+  });
+  expect(guard).toHaveAttribute("open");
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      workspace: "ws",
+      worktree: "wt",
+      title: "one.txt",
+      file: expect.objectContaining({ path: file }),
+      commit: { kind: "historical", commit: oid, parent },
+    }),
+  );
+  await act(async () => close());
+  expect(guard).not.toHaveAttribute("open");
 });

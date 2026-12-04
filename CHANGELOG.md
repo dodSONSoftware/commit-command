@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0 - 2026-12-04
+
+- Retrace workspace navigation with the Back button or a keyboard or mouse shortcut assigned in Settings.
+- Switch between Patch and Inline when reviewing a file in History. Inline highlights the changed text within a line. The viewer remembers the selected mode and can open in a separate resizable window.
+- Use the current macOS session SSH agent by default, with an option to select a specific agent socket.
+- Strip outer Markdown backticks from AI-generated commit drafts while preserving backticks inside individual and bulk messages.
+- Keep workspace commit activity blurred throughout refresh, show file status before the Stage and Ignore buttons, and enlarge the commit review actions.
+- Update the native Bulk Commit test to follow the individual commit review flow and run macOS Keychain tests from a consistently signed test harness.
+
 ## 0.12.0 - 2026-12-03
 
 - Show the local branch, upstream, remote name, and configured fetch and push addresses beside the repository sync status.

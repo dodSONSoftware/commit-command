@@ -1,0 +1,7 @@
+{
+  "identifier": "history-viewer",
+  "description": "Read historical comparisons in the expanded document window.",
+  "webviews": ["history-viewer"],
+  "local": true,
+  "permissions": ["allow-dispatch", "allow-job-status", "core:window:allow-close"]
+}

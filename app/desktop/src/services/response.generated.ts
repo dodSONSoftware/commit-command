@@ -775,6 +775,13 @@ export type DiffMode =
       kind: "historical";
       parent?: ObjectId | null;
       [k: string]: unknown;
+    }
+  | {
+      commit: ObjectId;
+      kind: "historical_document";
+      original_path?: NativePath | null;
+      parent?: ObjectId | null;
+      [k: string]: unknown;
     };
 /**
  * This interface was referenced by `Response`'s JSON-Schema

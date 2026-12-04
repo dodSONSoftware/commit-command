@@ -25,6 +25,14 @@ export interface AiSuggestionsContext {
   >["spec"]["selected"];
   theme: string;
 }
+export interface HistoryViewerContext {
+  workspace: string;
+  worktree: string;
+  commit: Extract<Request, { kind: "diff" }>["mode"] & { kind: "historical" };
+  file: Extract<Payload, { kind: "diff" }>["value"]["files"][number] | null;
+  title: string;
+  theme: string;
+}
 export interface AiSuggestion {
   message: string;
   body_only: boolean;
@@ -39,6 +47,7 @@ export interface Bridge {
   ): Promise<() => void>;
   registerPreferencesFlush?(flush: () => Promise<void>): () => void;
   epoch: number;
+  openHistoryViewer?(context: HistoryViewerContext): Promise<void>;
   openAiSuggestions?(
     context: AiSuggestionsContext,
   ): Promise<AiSuggestion | null>;
@@ -120,6 +129,11 @@ export class NativeBridge implements Bridge {
         }
       },
     );
+  }
+  openHistoryViewer(context: HistoryViewerContext) {
+    return invoke<void>("open_history_viewer", {
+      context: { ...context, epoch: this.epoch },
+    });
   }
   openAiSuggestions(context: AiSuggestionsContext) {
     return invoke<AiSuggestion | null>("open_ai_suggestions", { context });

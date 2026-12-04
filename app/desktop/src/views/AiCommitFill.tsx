@@ -261,6 +261,7 @@ export function AiCommitFill({
       report("Waiting for the model…");
       const deadline = Date.now() + settings.connection.timeout_ms + 30000;
       let streamed = "";
+      let showedPartial = false;
       while (current === sequence.current) {
         const jobs = value(
           await bridge.request({ kind: "ai_jobs" }),
@@ -277,7 +278,12 @@ export function AiCommitFill({
           if (result.progress.message && result.progress.message !== streamed) {
             streamed = result.progress.message;
             report("Writing commit message…");
-            if (!finishBatch && !apply(streamed)) return;
+            // Wait for the validated draft when a stream starts with a possible fence.
+            const possibleFence = /^\s*(?:`{1,2}$|`{3,})/.test(streamed);
+            if (!finishBatch && !possibleFence) {
+              if (!apply(streamed)) return;
+              showedPartial = true;
+            }
           }
         }
         if (
@@ -289,7 +295,7 @@ export function AiCommitFill({
         if (result?.phase === "failed")
           throw new Error(
             (result.error ?? "Message generation failed. Try again.") +
-              (streamed && !finishBatch
+              (showedPartial
                 ? " The partial message remains in the editor."
                 : ""),
           );

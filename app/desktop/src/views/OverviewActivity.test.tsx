@@ -288,3 +288,40 @@ it.each([false, true])(
       ).toBeVisible();
   },
 );
+
+it("keeps the populated calendar covered from workspace refresh through the replacement activity report", async () => {
+  const { bridge, request } = fixture(empty);
+  const card = (workspaceRefreshing: boolean, revision: number) => (
+    <OverviewActivity
+      bridge={bridge}
+      enabled={!workspaceRefreshing}
+      workspace="ws"
+      revision={revision}
+      collapsed={false}
+      onCollapsed={() => {}}
+      onOpenDay={() => {}}
+      onOpenActivity={() => {}}
+    />
+  );
+  const view = render(card(false, 0));
+  const previous = await screen.findByText("No commits in this period.");
+  let finish!: (data: Awaited<ReturnType<Bridge["request"]>>) => void;
+  request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  view.rerender(card(true, 0));
+  const overlay = screen.getByText("Refreshing workspace activity…");
+  expect(previous.closest("[inert]")).toBeTruthy();
+  view.rerender(card(true, 1));
+  expect(request).toHaveBeenCalledTimes(1);
+  view.rerender(card(false, 1));
+  expect(overlay).toBeVisible();
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(overlay).toBeVisible();
+  finish({ kind: "activity", value: { ...empty, complete: false } });
+  await screen.findByText(/Partial history · At least 0 observed commits/);
+  expect(overlay).not.toBeInTheDocument();
+});

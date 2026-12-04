@@ -766,6 +766,13 @@ export type DiffMode =
       kind: "historical";
       parent?: ObjectId | null;
       [k: string]: unknown;
+    }
+  | {
+      commit: ObjectId;
+      kind: "historical_document";
+      original_path?: NativePath | null;
+      parent?: ObjectId | null;
+      [k: string]: unknown;
     };
 export type ActivityMode = "timeline" | "lanes" | "heatmap";
 /**

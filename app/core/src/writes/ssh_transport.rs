@@ -125,11 +125,16 @@ pub(super) fn socket_binding(value: &Path) -> Result<ToolBinding> {
             "SSH agent socket path is too long or contains unsupported expansion syntax",
         ));
     }
-    let _canonical = path(value, "The SSH agent socket is missing. Start the agent that holds this key, then review and save the SSH profile. If the socket moved, select its new path.")?;
+    let canonical = path(value, "The SSH agent socket is missing. Start the agent that holds this key, then review and save the SSH profile. If the socket moved, select its new path.")?;
     let meta = fs::symlink_metadata(value)?;
+    // A launchd listener may be mode 0666 inside a user-only 0700 directory.
+    let private_parent = canonical
+        .parent()
+        .and_then(|dir| fs::metadata(dir).ok())
+        .is_some_and(|dir| dir.uid() == unsafe { libc::geteuid() } && dir.mode() & 0o077 == 0);
     if !meta.file_type().is_socket()
         || meta.uid() != unsafe { libc::geteuid() }
-        || meta.mode() & 0o077 != 0
+        || (meta.mode() & 0o077 != 0 && !private_parent)
     {
         return Err(unsupported(
             "SSH agent must be a private socket owned by the current user",

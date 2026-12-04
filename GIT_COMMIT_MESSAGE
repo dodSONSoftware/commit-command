@@ -1,12 +1,15 @@
-feat: show upstream destinations and highlight bulk review readiness
+feat: add inline history review and configurable back navigation
 
-[0.12.0] Limestone Ferret
+[0.13.0] Dirt Ferret
 
-- Display branch and remote details beside repository sync status.
-- Color review buttons by readiness and focus the first bulk review blocker.
-- Synchronize faster button shine and match readiness pills to Overview.
-- Support history row deselection and use a compact sidebar toggle.
-- Cover review states, shine timing, and history selection in renderer tests.
-- Update VERSION, README.md, and CHANGELOG.md for Limestone Ferret.
+- History: Highlight inline file changes, remember the preferred view, and expand previews into a resizable window.
+- Navigation: Retrace workspace locations using Back or an assigned keyboard or mouse shortcut.
+- Authentication: Resolve the macOS session SSH agent by default and support explicitly selected sockets.
+- AI Assist: Remove outer Markdown fences from single and bulk commit drafts and verify the rendered message fields.
+- Workspace: Keep activity blurred during refresh, put file status before row actions, and enlarge commit review buttons.
+- Native tests: Exercise the reviewed individual commit flow and sign the macOS desktop test harness for Keychain workers.
+- VERSION: Increment the minor version from 0.12.0 to 0.13.0.
+- README.md: Update the release line and document the default SSH agent.
+- CHANGELOG.md: Record the Dirt Ferret features and fixes.
 
 developed by Randel Dodson and AI

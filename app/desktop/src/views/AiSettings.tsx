@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { Bridge } from "../services/bridge";
+import { BackShortcut } from "./BackShortcut";
 import { WorkspaceSettings } from "./WorkspaceSettings";
 import { SettingsSaveStatus, type SaveState } from "./SettingsSaveStatus";
 import { SingleAiSetup } from "./SingleAiSetup";
@@ -416,6 +417,7 @@ export function AiSettings({
                 >
                   Reset UI scale to 100%
                 </button>
+                {open && tab === "appearance" && <BackShortcut />}
               </section>
             </div>
             <div

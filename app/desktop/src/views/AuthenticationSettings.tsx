@@ -212,8 +212,7 @@ export function AuthenticationSettings({
           agent_socket: agent,
         };
   const valid = Boolean(
-    name.trim() &&
-    (kind === "https" ? helper && account : known && identity && agent),
+    name.trim() && (kind === "https" ? helper && account : known && identity),
   );
   const assigned = settings?.assignments.find(
     (a) =>
@@ -566,21 +565,6 @@ export function AuthenticationSettings({
                   </select>
                 </label>
               )}
-              {kind === "ssh" &&
-                (choices.agent_socket ? (
-                  <button
-                    disabled={busy || !enabled}
-                    onClick={() => setAgent(choices.agent_socket ?? "")}
-                  >
-                    Use advertised agent socket
-                  </button>
-                ) : (
-                  <p>
-                    No usable agent socket is advertised to this app.
-                    Start/unlock your external agent and enter its socket path
-                    explicitly.
-                  </p>
-                ))}
             </div>
           )}
 
@@ -752,12 +736,12 @@ export function AuthenticationSettings({
                   </button>
                 )}
                 <label>
-                  SSH agent socket
+                  Custom SSH agent socket (optional)
                   <small>
-                    Start the agent holding your SSH key, then choose its
-                    current socket path.
+                    Leave empty to follow the current macOS session agent.
                   </small>
                   <input
+                    placeholder="Current macOS session agent"
                     value={agent}
                     onChange={(e) => setAgent(e.target.value)}
                   />

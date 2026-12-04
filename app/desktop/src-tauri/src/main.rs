@@ -183,10 +183,9 @@ async fn open_settings<R: tauri::Runtime>(
     if !["system", "light", "dark"].contains(&theme.as_str()) {
         return Err("Invalid theme".into());
     }
-    if window
-        .app_handle()
-        .get_webview_window("ai-suggestions")
-        .is_some()
+    if ["ai-suggestions", "history-viewer"]
+        .iter()
+        .any(|label| window.app_handle().get_webview_window(label).is_some())
     {
         return Err("Close the current dialog first".into());
     }
@@ -201,7 +200,14 @@ async fn open_settings<R: tauri::Runtime>(
         return Err("Invalid settings section".into());
     }
     let context = json!({"section":section,"workspace":workspace,"worktree":worktree,"theme":theme,"uiScale":state.ui_scale.load(std::sync::atomic::Ordering::Acquire)});
-    present_owned_dialog(&window, &state, context, "Commit Command — Settings").await
+    present_owned_dialog(
+        &window,
+        &state,
+        context,
+        "settings",
+        "Commit Command — Settings",
+    )
+    .await
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -217,7 +223,7 @@ async fn open_ai_suggestions<R: tauri::Runtime>(
     context: Value,
 ) -> Result<Option<AiSuggestion>, String> {
     check(&window, "main")?;
-    if ["settings", "ai-suggestions"]
+    if ["settings", "ai-suggestions", "history-viewer"]
         .iter()
         .any(|label| window.app_handle().get_webview_window(label).is_some())
     {
@@ -228,7 +234,14 @@ async fn open_ai_suggestions<R: tauri::Runtime>(
     }
     *lock(&state.ai_suggestion)? = None;
     let context = json!({"ai": context, "theme": context["theme"], "uiScale": state.ui_scale.load(std::sync::atomic::Ordering::Acquire)});
-    present_owned_dialog(&window, &state, context, "Commit Command — AI message").await?;
+    present_owned_dialog(
+        &window,
+        &state,
+        context,
+        "ai-suggestions",
+        "Commit Command — AI message",
+    )
+    .await?;
     Ok(lock(&state.ai_suggestion)?.take())
 }
 #[tauri::command]
@@ -244,37 +257,58 @@ fn use_ai_suggestion<R: tauri::Runtime>(
     *lock(&state.ai_suggestion)? = Some(suggestion);
     window.close().map_err(|e| e.to_string())
 }
+#[tauri::command]
+async fn open_history_viewer<R: tauri::Runtime>(
+    window: WebviewWindow<R>,
+    state: tauri::State<'_, Arc<Host>>,
+    context: Value,
+) -> Result<(), String> {
+    check(&window, "main")?;
+    if context.to_string().len() > security::MAX_REQUEST {
+        return Err("History selection is too large".into());
+    }
+    if ["settings", "ai-suggestions", "history-viewer"]
+        .iter()
+        .any(|label| window.app_handle().get_webview_window(label).is_some())
+    {
+        return Err("Close the current dialog first".into());
+    }
+    let title = format!(
+        "{} — Commit Command",
+        context["title"].as_str().ok_or("Missing document title")?
+    );
+    present_owned_dialog(&window, &state, context, "history-viewer", &title).await
+}
+
 async fn present_owned_dialog<R: tauri::Runtime>(
     window: &WebviewWindow<R>,
     state: &Host,
     context: Value,
+    role: &'static str,
     title: &str,
 ) -> Result<(), String> {
-    let role = if context.get("ai").is_some() {
-        "ai-suggestions"
+    let (page, variable) = if role == "history-viewer" {
+        ("history-viewer.html", "__COMMIT_COMMAND_HISTORY__")
     } else {
-        "settings"
+        ("settings.html", "__COMMIT_COMMAND_SETTINGS__")
     };
-    let settings = WebviewWindowBuilder::new(
-        window.app_handle(),
-        role,
-        WebviewUrl::App("settings.html".into()),
-    )
-    .title(title)
-    .inner_size(960., 760.)
-    .min_inner_size(620., 420.)
-    .resizable(true)
-    .decorations(true)
-    .minimizable(false)
-    .maximizable(false)
-    .visible(false)
-    .parent(window)
-    .map_err(|e| e.to_string())?
-    .initialization_script(format!("window.__COMMIT_COMMAND_SETTINGS__={context};"))
-    .on_navigation(move |url| security::authorize(role, url, role).is_ok())
-    .build()
-    .map_err(|e| e.to_string())?;
-    if context.get("ai").is_none() {
+    let settings =
+        WebviewWindowBuilder::new(window.app_handle(), role, WebviewUrl::App(page.into()))
+            .title(title)
+            .inner_size(960., 760.)
+            .min_inner_size(620., 420.)
+            .resizable(true)
+            .decorations(true)
+            .minimizable(false)
+            .maximizable(role == "history-viewer")
+            .visible(false)
+            .parent(window)
+            .map_err(|e| e.to_string())?
+            .initialization_script(format!("window.{variable}={context};"))
+            .on_navigation(move |url| security::authorize(role, url, role).is_ok())
+            .build()
+            .map_err(|e| e.to_string())?;
+    if role == "settings" {
         if let Some(placement) = *lock(&state.settings_placement)? {
             window_state::restore_settings(&settings, placement).map_err(|e| e.to_string())?;
         }
@@ -299,10 +333,17 @@ async fn present_owned_dialog<R: tauri::Runtime>(
             }
         });
     }
-    settings
+    if let Err(error) = settings
         .set_zoom(f64::from(state.ui_scale.load(std::sync::atomic::Ordering::Acquire)) / 100.)
-        .map_err(|e| e.to_string())?;
-    native_dialog::present_settings(window, &settings).await
+    {
+        let _ = settings.destroy();
+        return Err(error.to_string());
+    }
+    let result = native_dialog::present(window, &settings).await;
+    if result.is_err() {
+        let _ = settings.destroy();
+    }
+    result
 }
 #[tauri::command]
 fn set_settings_theme<R: tauri::Runtime>(
@@ -504,8 +545,24 @@ fn dispatch<R: tauri::Runtime>(
     state: tauri::State<'_, Arc<Host>>,
     payload: String,
 ) -> Result<String, String> {
-    check_settings_or_main(&window)?;
+    if window.label() == "history-viewer" {
+        check(&window, "history-viewer")?;
+    } else {
+        check_settings_or_main(&window)?;
+    }
     let input = decode(&payload)?;
+    if window.label() == "history-viewer"
+        && !matches!(
+            input.request,
+            Request::Diff {
+                mode: gitfleet_core::diff::DiffMode::Historical { .. }
+                    | gitfleet_core::diff::DiffMode::HistoricalDocument { .. },
+                ..
+            }
+        )
+    {
+        return Err("Only historical comparisons are available in the document viewer".into());
+    }
     if window.label() == "settings" && !settings_request(&input.request) {
         return Err("Request is not available in Settings".into());
     }
@@ -630,7 +687,11 @@ fn job_status<R: tauri::Runtime>(
     state: tauri::State<'_, Arc<Host>>,
     job: String,
 ) -> Result<JobView, String> {
-    check_settings_or_main(&window)?;
+    if window.label() == "history-viewer" {
+        check(&window, "history-viewer")?;
+    } else {
+        check_settings_or_main(&window)?;
+    }
     if job == "native-write" && window.label() != "main" {
         return Err("Native operation is owned by the main window".into());
     }
@@ -1148,6 +1209,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .manage(host.clone())
         .invoke_handler(tauri::generate_handler![
             open_settings,
+            open_history_viewer,
             open_ai_suggestions,
             use_ai_suggestion,
             set_settings_theme,
@@ -1212,6 +1274,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_menu(menu)?;
                 let quit_host = setup_host.clone();
                 app.on_menu_event(move |app, event| {
+                    if matches!(event.id().as_ref(), "gitfleet-settings" | "gitfleet-about") {
+                        if let Some(viewer) = app.get_webview_window("history-viewer") {
+                            let _ = viewer.set_focus();
+                            return;
+                        }
+                    }
                     if event.id().as_ref() == "gitfleet-quit" {
                         shutdown::request(app.clone(), quit_host.clone());
                     } else if event.id().as_ref() == "gitfleet-settings" {
@@ -1314,7 +1382,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    shutdown::request(handle.clone(), host.clone());
+                    if let Some(viewer) = handle.get_webview_window("history-viewer") {
+                        let _ = viewer.set_focus();
+                    } else {
+                        shutdown::request(handle.clone(), host.clone());
+                    }
+                } else if matches!(event, tauri::WindowEvent::Focused(true)) {
+                    if let Some(viewer) = handle.get_webview_window("history-viewer") {
+                        let _ = viewer.set_focus();
+                    }
                 }
             });
             Ok(())
